@@ -340,7 +340,7 @@ def _optimise_equalized_fnr_thresholds(scored_groups, target_disparity=0.15, bas
     return best_thresholds, best_eval
 
 
-def fairness_analysis(bn, primary_mode="conditional_soft_impute", mi_draws=30, mi_seed=4242):
+def fairness_analysis(bn, primary_mode="conditional_soft_impute_equalized_fnr", mi_draws=30, mi_seed=4242):
     valid_modes = {
         "leakage_sim",
         "marginalise",

@@ -158,7 +158,7 @@ These appear in `build_transitions_rewards()` and define the stochastic dynamics
 | ID  | Action | Probability | Justification | Citation |
 |-----|--------|-------------|---------------|----------|
 | G1  | `DoGlucoseTest` | P(risk tier increases by 1) = **0.30** | A home glucose test can reveal a higher-risk profile not previously captured (e.g. patient did not know their glucose was borderline-high). 30% represents a plausible rate of "worse-than-expected" results; the 70% default keeps the test predominantly informational without worsening risk. | **None** — heuristic |
-| G2  | `LifestyleChange` | P(risk tier decreases by 1) = **0.45** | The Diabetes Prevention Program (DPP) showed that intensive lifestyle intervention reduced T2DM incidence by 58% in high-risk individuals, corresponding roughly to a ~45–50% probability of moving to a lower risk tier within the planning horizon. | Knowler et al. 2002 [9] |
+| G2  | `LifestyleChange` | P(risk tier decreases by 1) = **0.40 / 0.25 / 0.10** for Moderate / High / Critical | Lifestyle change remains clinically valuable, but its short-horizon ability to move a patient down one risk tier should shrink as baseline risk becomes more severe. This prevents the planner from treating lifestyle action as a substitute for urgent medical review in high-risk states. | Knowler et al. 2002 [9] |
 | G3  | `BookGP` (tests done) | P(doctor = 1) = **0.85** | When test results are available, a GP appointment is highly likely to proceed to a formal consultation. 0.85 reflects standard GP appointment attendance rates with concrete clinical evidence in hand, leaving 0.15 for cancelled/rescheduled appointments. | **None** — heuristic approximation |
 | G3b | `BookGP` (no tests) | P(doctor = 1) = **0.50** | Without test results, a GP visit is less certain to result in meaningful consultation (GP may simply recommend tests first). 0.50 reflects genuine uncertainty in this pathway. | **None** — heuristic |
 | G4  | `DoNothing` | P(risk tier worsens by 1) = **0.20** | Unmanaged T2DM risk progresses over time. 20% per decision step (representing a week to a month) is a conservative estimate of chronic progression probability consistent with the epidemiological literature showing gradual worsening in untreated pre-diabetic and diabetic patients. | Tabak et al. 2012 [11] |
@@ -172,9 +172,9 @@ action `a` in risk state `s`.
 
 | ID  | Action | Rewards [Low, Mod, High, Crit] | Justification | Citation |
 |-----|--------|-------------------------------|---------------|----------|
-| H1  | `SeeDoctor` | `[5, 15, 30, 50]` | Reward escalates steeply with risk because seeing a doctor has the highest clinical impact at high risk. The large gap between High (30) and Critical (50) incentivises the policy to escalate immediately at Critical. | **None** |
-| H2  | `BookGP` | `[3, 12, 22, 10]` | Lower than SeeDoctor because GP is an intermediate step. The drop from High (22) to Critical (10) reflects that at Critical risk, a GP appointment is a delay to specialist care — the policy should prefer SeeDoctor at Critical. | **None** |
-| H3  | `LifestyleChange` | `[8, 10, 8, 3]` | Highest reward at Low–Moderate because lifestyle intervention is most effective when applied early and risk is still modifiable. Drops at Critical because lifestyle changes alone cannot replace immediate clinical intervention. | Knowler et al. 2002 [9] |
+| H1  | `SeeDoctor` | `[1, 12, 38, 60]` | Immediate specialist review is intentionally dominant only once risk is high or critical. The stronger High/Critical rewards prevent the MDP from recommending lifestyle-only delay in states where downstream harm from waiting is substantial. | **None** |
+| H2  | `BookGP` | `[2, 14, 28, 24]` | GP booking remains a useful escalation step, especially for high risk when tests or structured follow-up may still be needed, but it stays below SeeDoctor at Critical so the policy still prefers urgent clinical review there. | **None** |
+| H3  | `LifestyleChange` | `[6, 5, -4, -12]` | Lifestyle intervention retains positive value at Low–Moderate risk, but becomes explicitly sub-optimal at High–Critical risk because it should complement, not replace, clinical escalation in severe states. | Knowler et al. 2002 [9] |
 | H4  | `DoGlucoseTest` | `[4, 5, 6, 4]` | Consistent small reward across all tiers — information has value regardless of current risk level. Slightly higher at High (6) because a test at high risk is more decision-relevant. | **None** |
 | H5  | `LogSymptoms` | `[2, 3, 4, 4]` | Small but positive across all tiers. Logging symptoms is a low-cost action with consistent informational value, especially at higher risk where symptom tracking aids clinical consultation. | **None** |
 | H6  | `DoNothing` | `[2, −5, −15, −30]` | Mirrors the Utility Table sign structure. Positive at Low (correct action), steeply negative at Critical (dangerous inaction). The −30 at Critical is the most extreme penalty in the reward function, ensuring the policy never recommends inaction at Critical risk. | **None** — design mirrors Utility Table (E4) |
@@ -242,7 +242,8 @@ missing-data uncertainty into fairness outcomes.
 
 Recommended reporting hierarchy:
 
-- Use `conditional_soft_impute` as the primary fairness result in the main text.
+- Use `conditional_soft_impute_equalized_fnr` as the primary fairness result in the main text.
+- Report subgroup-specific thresholds alongside the primary fairness result.
 - Use `conditional_multiple_impute` as robustness/sensitivity analysis with interval reporting.
 - Keep label-conditioned leakage mode as invalid-for-reporting diagnostic only.
 
@@ -267,9 +268,11 @@ The fairness results should be interpreted with the following explicit assumptio
    `FamilyHx proxy estimation`, not literal family-history imputation.
 
 4. **Result hierarchy rationale**  
-   Deterministic `conditional_soft_impute` is used as the primary reporting mode due to
-   reproducibility and stable expectation-based inference; MI is retained as uncertainty-aware
-   robustness evidence rather than replacement headline performance.
+   Group-threshold `conditional_soft_impute_equalized_fnr` is used as the primary reporting mode
+   because it preserves the same non-leaky soft-imputation risk scores while explicitly enforcing
+   the project fairness target (`FNR disparity <= 15%`). Deterministic global-threshold
+   `conditional_soft_impute` is retained as a useful comparator, and MI remains uncertainty-aware
+   robustness evidence rather than the replacement headline result.
 
 ---
 

@@ -22,6 +22,7 @@
   - `results_comparison_evidence.md`: concise evidence summary for output-diff based reporting.
   - `imputer_calibration_evidence.md`: probability-quality evidence summary for imputer calibration.
   - `fairness_delta_gap_closure.md`: focused fairness delta summary for the gap-closure round.
+  - `fix_log_2026-04-10.md`: post-review fix log for MDP and fairness default corrections.
 - `requirements.txt`
   - Python dependencies.
 - `.venv/`

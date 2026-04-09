@@ -62,21 +62,23 @@ def build_transitions_rewards():
 
             elif action == "LifestyleChange":
                 if risk > 0:
-                    T[s, a, encode_state(risk, tests, symptoms, doctor)] = 0.55
-                    T[s, a, encode_state(risk - 1, tests, symptoms, doctor)] = 0.45
+                    stay_prob = [1.0, 0.60, 0.75, 0.90][risk]
+                    improve_prob = 1.0 - stay_prob
+                    T[s, a, encode_state(risk, tests, symptoms, doctor)] = stay_prob
+                    T[s, a, encode_state(risk - 1, tests, symptoms, doctor)] = improve_prob
                 else:
                     T[s, a, s] = 1.0
-                R[s, a] = [8, 10, 8, 3][risk]
+                R[s, a] = [6, 5, -4, -12][risk]
 
             elif action == "BookGP":
                 prob = 0.85 if tests == 1 else 0.50
                 T[s, a, encode_state(risk, tests, symptoms, 1)] = prob
                 T[s, a, encode_state(risk, tests, symptoms, doctor)] += 1.0 - prob
-                R[s, a] = [3, 12, 22, 10][risk]
+                R[s, a] = [2, 14, 28, 24][risk]
 
             elif action == "SeeDoctor":
                 T[s, a, encode_state(risk, tests, symptoms, 1)] = 1.0
-                R[s, a] = [5, 15, 30, 50][risk]
+                R[s, a] = [1, 12, 38, 60][risk]
 
             elif action == "DoNothing":
                 if risk < 3:
@@ -110,6 +112,25 @@ def value_iteration(T, R, gamma=GAMMA, epsilon=1e-6, max_iter=10000):
     return V, pi, max_iter
 
 
+def _select_representative_next_state(transition_row):
+    nonzero_states = np.flatnonzero(transition_row > 0)
+    if nonzero_states.size == 0:
+        return 0
+    return int(
+        max(
+            nonzero_states.tolist(),
+            key=lambda ns: (
+                float(transition_row[ns]),
+                decode_state(ns)[3],      # prefer doctor-visited absorbing progress
+                decode_state(ns)[1],      # then prefer tests completed
+                decode_state(ns)[2],      # then prefer symptoms logged
+                -decode_state(ns)[0],     # then prefer lower risk
+                -int(ns),
+            ),
+        )
+    )
+
+
 def extract_plan(pi, T, initial_state, horizon=7):
     plan = []
     state = initial_state
@@ -125,7 +146,7 @@ def extract_plan(pi, T, initial_state, horizon=7):
         )
         action = ACTION_NAMES[pi[state]]
         plan.append({"day": day, "state": state_desc, "action": action})
-        state = int(np.argmax(T[state, pi[state], :]))
+        state = _select_representative_next_state(T[state, pi[state], :])
         _, _, _, next_doctor = decode_state(state)
         if next_doctor == 1:
             break

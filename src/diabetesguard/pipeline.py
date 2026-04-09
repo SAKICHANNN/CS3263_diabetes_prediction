@@ -43,7 +43,7 @@ def build_mdp_followup_plan(coord, pi_star, T_mat, horizon=7):
     }
 
 
-def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute", mi_draws=30, mi_seed=4242):
+def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute_equalized_fnr", mi_draws=30, mi_seed=4242):
     if verbose:
         print("=" * 65)
         print("  DiabetesGuard - CS3263 Project: Full System Run")
