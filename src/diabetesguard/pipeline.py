@@ -8,6 +8,32 @@ from .mdp import ACTION_NAMES, GAMMA, build_transitions_rewards, encode_state, e
 from .paths import MUSTAFA_PATH, OUTPUTS_DIR, RESULTS_PATH
 
 
+def build_mdp_followup_plan(coord, pi_star, T_mat, horizon=7):
+    decision = coord["optimal_decision"]
+    risk_tier = coord["risk_tier"]
+
+    if decision == "DoNothing":
+        return {
+            "plan": [],
+            "initial_state": None,
+            "note": "Coordinator selected DoNothing, so no MDP follow-up plan is generated.",
+        }
+
+    if decision in {"SeeGP", "SeeDoctor"}:
+        return {
+            "plan": [],
+            "initial_state": None,
+            "note": f"Coordinator selected {decision}, so the immediate clinical escalation stands without an MDP follow-up plan.",
+        }
+
+    init_state = encode_state(risk_tier, 0, 1, 0)
+    return {
+        "plan": extract_plan(pi_star, T_mat, init_state, horizon=horizon),
+        "initial_state": init_state,
+        "note": "MDP follow-up plan starts after the coordinator's MonitorHome decision.",
+    }
+
+
 def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute", mi_draws=30, mi_seed=4242):
     if verbose:
         print("=" * 65)
@@ -119,14 +145,15 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute", mi_
             print(f"\n  [Agent 2 - ID] Urgency={coord['urgency']}  Decision={coord['optimal_decision']}  EU={coord['eu_optimal']}")
             print(f"    Action: {coord['action']}")
 
-        init_state = encode_state(coord["risk_tier"], 0, 0, 0)
-        plan = extract_plan(pi_star, T_mat, init_state, horizon=7)
+        plan_bundle = build_mdp_followup_plan(coord, pi_star, T_mat, horizon=7)
+        plan = plan_bundle["plan"]
         if verbose:
             print("\n  [Agent 3 - MDP Plan]")
+            print(f"    {plan_bundle['note']}")
             for step in plan:
                 print(f"    Day {step['day']}: {step['state']}  -> {step['action']}")
 
-        demo_results[name] = {"bn": bn_result, "coordinator": coord, "plan": plan}
+        demo_results[name] = {"bn": bn_result, "coordinator": coord, "plan": plan, "plan_note": plan_bundle["note"]}
 
     if verbose:
         print("\n" + "-" * 65)
