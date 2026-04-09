@@ -269,10 +269,11 @@ The fairness results should be interpreted with the following explicit assumptio
 
 4. **Result hierarchy rationale**  
    Group-threshold `conditional_soft_impute_equalized_fnr` is used as the primary reporting mode
-   because it preserves the same non-leaky soft-imputation risk scores while explicitly enforcing
-   the project fairness target (`FNR disparity <= 15%`). Deterministic global-threshold
-   `conditional_soft_impute` is retained as a useful comparator, and MI remains uncertainty-aware
-   robustness evidence rather than the replacement headline result.
+   because it preserves the same non-leaky soft-imputation risk scores while fitting subgroup
+   thresholds on a calibration split and reporting fairness on a disjoint holdout split. This makes
+   the fairness estimate more defensible than same-sample threshold tuning. Deterministic
+   global-threshold `conditional_soft_impute` is retained as a useful comparator, and MI remains
+   uncertainty-aware robustness evidence rather than the replacement headline result.
 
 ---
 

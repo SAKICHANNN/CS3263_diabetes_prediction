@@ -61,9 +61,10 @@ Run with group-threshold equalized-FNR fairness mode:
 ```
 
 The CLI default fairness mode on this experimental branch is `conditional_soft_impute_equalized_fnr`.
-This mode keeps the same non-leaky soft-imputation risk scores, then searches subgroup-specific
-decision thresholds that satisfy the report fairness target (`FNR disparity <= 15%`) while
-prioritising balanced accuracy and lower max-group FPR.
+This mode keeps the same non-leaky soft-imputation risk scores, fits subgroup-specific decision
+thresholds on a calibration split with the objective of reducing `FNR disparity`, and then reports
+fairness on a disjoint balanced holdout split. This makes the fairness result more honest than
+same-sample threshold tuning, but the final holdout result may still fail the project target.
 
 Train BRFSS non-leaky imputers only:
 

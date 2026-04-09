@@ -290,6 +290,16 @@ def _evaluate_scored_groups(scored_groups, thresholds):
     }
 
 
+def _balanced_sample_metadata(calibration_mode):
+    return {
+        "sample_design_label": "balanced_case_control_holdout",
+        "population_representative": False,
+        "calibration_split": calibration_mode,
+        "report_split": "disjoint_balanced_case_control_split",
+        "note": "Fairness subgroup metrics are reported on balanced case-control holdout samples for stable FNR/FPR comparison; overall accuracy fields are not prevalence-representative population estimates.",
+    }
+
+
 def _candidate_thresholds(rows, baseline_threshold=0.40):
     probs = sorted({round(float(prob), 6) for prob, _ in rows})
     candidates = {round(float(baseline_threshold), 6)}
@@ -390,20 +400,82 @@ def fairness_analysis(bn, primary_mode="conditional_soft_impute_equalized_fnr", 
         "family_hx_proxy": ["BMI", "Age", "HighBP"],
     }
 
-    def _sample_subgroup(age_val, sex_val, n_pos=25, n_neg=25, seed=42):
+    def _split_subgroup(age_val, sex_val, n_pos_fit=25, n_neg_fit=25, n_pos_report=25, n_neg_report=25, seed=42):
         mask = brfss.age_group == age_val
         if sex_val is not None:
             mask = mask & (brfss.Sex == sex_val)
         sub = brfss[mask].dropna()
-        pos = sub[sub.label == 1].sample(n_pos, random_state=seed)
-        neg = sub[sub.label == 0].sample(n_neg, random_state=seed)
-        return pd.concat([pos, neg])
+        pos_pool = sub[sub.label == 1].sample(frac=1.0, random_state=seed).reset_index(drop=True)
+        neg_pool = sub[sub.label == 0].sample(frac=1.0, random_state=seed + 1000).reset_index(drop=True)
 
-    subgroup_data = {
-        "Young_Female": _sample_subgroup("Young", 0, 25, 25, 42),
-        "Middle_Male": _sample_subgroup("Middle", 1, 25, 25, 43),
-        "Senior_Mixed": _sample_subgroup("Senior", None, 25, 25, 44),
-    }
+        fit_pos = pos_pool.iloc[:n_pos_fit].copy()
+        report_pos = pos_pool.iloc[n_pos_fit : n_pos_fit + n_pos_report].copy()
+        fit_neg = neg_pool.iloc[:n_neg_fit].copy()
+        report_neg = neg_pool.iloc[n_neg_fit : n_neg_fit + n_neg_report].copy()
+
+        if (len(fit_pos) < n_pos_fit) or (len(report_pos) < n_pos_report) or (len(fit_neg) < n_neg_fit) or (len(report_neg) < n_neg_report):
+            raise ValueError(
+                f"Insufficient subgroup data for split: age_group={age_val}, sex={sex_val}, "
+                f"needed pos {n_pos_fit + n_pos_report}, neg {n_neg_fit + n_neg_report}"
+            )
+
+        calibration = pd.concat([fit_pos, fit_neg]).sample(frac=1.0, random_state=seed + 2000).reset_index(drop=True)
+        report = pd.concat([report_pos, report_neg]).sample(frac=1.0, random_state=seed + 3000).reset_index(drop=True)
+        return calibration, report
+
+    subgroup_calibration_data = {}
+    subgroup_report_data = {}
+    for group_name, age_val, sex_val, seed in [
+        ("Young_Female", "Young", 0, 42),
+        ("Middle_Male", "Middle", 1, 43),
+        ("Senior_Mixed", "Senior", None, 44),
+    ]:
+        calibration_grp, report_grp = _split_subgroup(age_val, sex_val, 25, 25, 25, 25, seed)
+        subgroup_calibration_data[group_name] = calibration_grp
+        subgroup_report_data[group_name] = report_grp
+
+    subgroup_data = subgroup_report_data
+
+    def _attach_sample_metadata(result, calibration_mode):
+        return {
+            **result,
+            "overall_metadata": _balanced_sample_metadata(calibration_mode),
+        }
+
+    def _score_group_rows(grp, mode, leakage_rng=None, draw_rng=None):
+        scored_rows = []
+        for _, row in grp.iterrows():
+            age_num = _AGE_MIDPOINT.get(int(row.Age), 50)
+            bp_val = 85 if row.HighBP == 1 else 68
+            bp_high_flag = int(row.HighBP)
+            bmi_val = float(row.BMI)
+            base_ev = {
+                "BMI": 0 if bmi_val < 25 else (1 if bmi_val < 30 else 2),
+                "Age": 0 if age_num < 40 else (1 if age_num < 60 else 2),
+                "BP": 0 if bp_val < 80 else (1 if bp_val < 90 else 2),
+            }
+
+            if mode == "leakage_sim":
+                g_idx = int(_sim_glucose_idx(row.label, leakage_rng))
+                fh_idx = int(_sim_fhx_idx(row.label, leakage_rng))
+                ev = {**base_ev, "Glucose": g_idx, "FamilyHx": fh_idx}
+                prob = bn.infer(ev, compute_drivers=False)["p_yes"]
+            elif mode == "marginalise":
+                prob = bn.infer(base_ev, compute_drivers=False)["p_yes"]
+            elif mode == "conditional_soft_impute":
+                glucose_probs = glucose_imputer.predict_proba(bmi=bmi_val, age=age_num, bp_high_flag=bp_high_flag)
+                fhx_probs = fhx_estimator.predict_proba(bmi=bmi_val, age=age_num, bp_high_flag=bp_high_flag)
+                prob = _infer_with_soft_imputation(bn, base_ev, glucose_probs, fhx_probs)
+            else:
+                glucose_probs = glucose_imputer.predict_proba(bmi=bmi_val, age=age_num, bp_high_flag=bp_high_flag)
+                fhx_probs = fhx_estimator.predict_proba(bmi=bmi_val, age=age_num, bp_high_flag=bp_high_flag)
+                g_idx = int(draw_rng.choice([0, 1, 2], p=glucose_probs))
+                fh_idx = int(draw_rng.choice([0, 1], p=fhx_probs))
+                ev = {**base_ev, "Glucose": g_idx, "FamilyHx": fh_idx}
+                prob = bn.infer(ev, compute_drivers=False)["p_yes"]
+
+            scored_rows.append((float(prob), int(row.label)))
+        return scored_rows
 
     def _eval_subgroup(grp, mode, leakage_rng=None, draw_rng=None):
         tp = tn = fp = fn = 0
@@ -467,7 +539,7 @@ def fairness_analysis(bn, primary_mode="conditional_soft_impute_equalized_fnr", 
         sensitivity = total_tp / max(total_tp + total_fn, 1)
         specificity = total_tn / max(total_tn + total_fp, 1)
         accuracy = (total_tp + total_tn) / max(total_tp + total_tn + total_fp + total_fn, 1)
-        return {
+        return _attach_sample_metadata({
             "groups": mode_results,
             "fnr_disparity": disparity,
             "fair": disparity <= 0.15,
@@ -478,7 +550,7 @@ def fairness_analysis(bn, primary_mode="conditional_soft_impute_equalized_fnr", 
                 "specificity": round(float(specificity), 4),
                 "balanced_accuracy": round(float((sensitivity + specificity) / 2.0), 4),
             },
-        }
+        }, calibration_mode="not_applicable_fixed_rule")
 
     def _pool_mi_draws(draw_mode_results, draw_seeds):
         group_names = list(draw_mode_results[0]["groups"].keys())
@@ -506,7 +578,7 @@ def fairness_analysis(bn, primary_mode="conditional_soft_impute_equalized_fnr", 
 
         disparity_vals = [d["fnr_disparity"] for d in draw_mode_results]
         disparity_summary = _summary_stats(disparity_vals)
-        pooled = {
+        pooled = _attach_sample_metadata({
             "groups": pooled_groups,
             "fnr_disparity": disparity_summary["mean"],
             "fair": disparity_summary["mean"] <= 0.15,
@@ -536,7 +608,7 @@ def fairness_analysis(bn, primary_mode="conditional_soft_impute_equalized_fnr", 
                 "draw_count": int(len(draw_mode_results)),
                 "draw_seeds": [int(s) for s in draw_seeds],
             },
-        }
+        }, calibration_mode="not_applicable_multiple_imputation")
         return pooled
 
     mi_draws = max(int(mi_draws), 1)
@@ -548,25 +620,20 @@ def fairness_analysis(bn, primary_mode="conditional_soft_impute_equalized_fnr", 
         mi_draw_results.append(_eval_mode("conditional_multiple_impute", draw_rng=draw_rng))
         mi_draw_seeds.append(draw_seed)
 
-    soft_scored_groups = {}
-    for group_name, grp in subgroup_data.items():
-        soft_scored_groups[group_name] = []
-        for _, row in grp.iterrows():
-            age_num = _AGE_MIDPOINT.get(int(row.Age), 50)
-            bp_val = 85 if row.HighBP == 1 else 68
-            bp_high_flag = int(row.HighBP)
-            bmi_val = float(row.BMI)
-            base_ev = {
-                "BMI": 0 if bmi_val < 25 else (1 if bmi_val < 30 else 2),
-                "Age": 0 if age_num < 40 else (1 if age_num < 60 else 2),
-                "BP": 0 if bp_val < 80 else (1 if bp_val < 90 else 2),
-            }
-            glucose_probs = glucose_imputer.predict_proba(bmi=bmi_val, age=age_num, bp_high_flag=bp_high_flag)
-            fhx_probs = fhx_estimator.predict_proba(bmi=bmi_val, age=age_num, bp_high_flag=bp_high_flag)
-            prob = _infer_with_soft_imputation(bn, base_ev, glucose_probs, fhx_probs)
-            soft_scored_groups[group_name].append((float(prob), int(row.label)))
+    soft_scored_groups_fit = {
+        group_name: _score_group_rows(grp, "conditional_soft_impute")
+        for group_name, grp in subgroup_calibration_data.items()
+    }
+    soft_scored_groups_report = {
+        group_name: _score_group_rows(grp, "conditional_soft_impute")
+        for group_name, grp in subgroup_report_data.items()
+    }
 
-    eo_thresholds, eo_eval = _optimise_equalized_fnr_thresholds(soft_scored_groups, target_disparity=0.15, baseline_threshold=0.40)
+    eo_thresholds, _ = _optimise_equalized_fnr_thresholds(soft_scored_groups_fit, target_disparity=0.15, baseline_threshold=0.40)
+    eo_eval = _attach_sample_metadata(
+        _evaluate_scored_groups(soft_scored_groups_report, eo_thresholds),
+        calibration_mode="disjoint_balanced_case_control_split",
+    )
     eo_mode = {
         **eo_eval,
         "threshold_strategy": "group_specific_equalized_fnr_search",
@@ -576,6 +643,10 @@ def fairness_analysis(bn, primary_mode="conditional_soft_impute_equalized_fnr", 
             "target_max_disparity": 0.15,
             "secondary_objective": "maximise_balanced_accuracy_then_minimise_max_fpr",
             "baseline_threshold": 0.40,
+        },
+        "threshold_fit_sample": {
+            "sample_design_label": "balanced_case_control_calibration_split",
+            "note": "Group thresholds are fitted on subgroup-specific calibration splits and reported on disjoint balanced holdout splits.",
         },
     }
 

@@ -17,12 +17,17 @@ from .mdp import ACTION_NAMES, GAMMA, build_transitions_rewards, encode_state, e
 from .paths import MUSTAFA_PATH, OUTPUTS_DIR, RESULTS_PATH
 
 
-def build_validation_policy_metadata(threshold=0.40):
+def build_validation_policy_metadata(threshold=0.40, scope="primary_validation"):
+    note = (
+        "External validation metrics use a single global decision threshold and should not be conflated with BRFSS fairness-policy thresholds."
+        if scope == "primary_validation"
+        else "Internal holdout metrics use the same single global decision threshold and should be interpreted separately from BRFSS fairness-policy thresholds."
+    )
     return {
         "policy_type": "global_threshold",
         "threshold": float(threshold),
-        "scope": "primary_validation",
-        "note": "External validation metrics use a single global decision threshold and should not be conflated with BRFSS fairness-policy thresholds.",
+        "scope": scope,
+        "note": note,
     }
 
 
@@ -44,11 +49,11 @@ def build_mdp_followup_plan(coord, pi_star, T_mat, horizon=7):
             "note": f"Coordinator selected {decision}, so the immediate clinical escalation stands without an MDP follow-up plan.",
         }
 
-    init_state = encode_state(risk_tier, 0, 1, 0)
+    init_state = encode_state(risk_tier, 0, 0, 0)
     return {
         "plan": extract_plan(pi_star, T_mat, init_state, horizon=horizon),
         "initial_state": init_state,
-        "note": "MDP follow-up plan starts after the coordinator's MonitorHome decision.",
+        "note": "MDP follow-up plan starts after the coordinator's MonitorHome decision without assuming tests or symptom logs were already completed.",
     }
 
 
@@ -74,10 +79,10 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute_equal
     bn = BayesianNetwork()
     metrics = evaluate_bn(bn, PRIMARY_EVAL_CASES)
     metrics["evaluation_info"] = PRIMARY_EVAL_INFO
-    metrics["classification_policy"] = build_validation_policy_metadata()
+    metrics["classification_policy"] = build_validation_policy_metadata(scope="primary_validation")
     internal_metrics = evaluate_bn(bn, PIMA_HOLDOUT_CASES)
     internal_metrics["evaluation_info"] = PIMA_HOLDOUT_INFO
-    internal_metrics["classification_policy"] = build_validation_policy_metadata()
+    internal_metrics["classification_policy"] = build_validation_policy_metadata(scope="internal_holdout")
 
     if verbose:
         print(f"  Dataset: {PRIMARY_EVAL_INFO['dataset']}")
@@ -136,9 +141,11 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute_equal
         print(f"  Fairness mode: {fairness.get('fairness_mode', fairness_mode)}")
         if fairness.get("thresholds"):
             print("  Note: Fairness uses BRFSS subgroup-specific thresholds and is reported separately from external validation metrics.")
+        if "overall_metadata" in fairness:
+            print(f"  Fairness sample: {fairness['overall_metadata']['sample_design_label']}")
         if "overall" in fairness:
             print(
-                "  Fairness overall: "
+                "  Fairness balanced-sample overall: "
                 f"Acc={fairness['overall']['accuracy']:.1%}  "
                 f"Sens={fairness['overall']['sensitivity']:.1%}  "
                 f"Spec={fairness['overall']['specificity']:.1%}  "

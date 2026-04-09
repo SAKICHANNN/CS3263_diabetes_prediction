@@ -6,7 +6,7 @@ Because BRFSS does not provide fasting glucose or true family-history labels, we
 
 ## Primary Result Positioning
 
-We report `conditional_soft_impute_equalized_fnr` as the primary fairness result. This mode keeps the same deterministic, expectation-based soft-imputation risk scores as `conditional_soft_impute`, but then applies subgroup-specific decision thresholds chosen to satisfy our report fairness target (`FNR disparity <= 15%`). This preserves non-leaky probabilistic inference while making the final classification rule consistent with the fairness criterion claimed in the report.
+We report `conditional_soft_impute_equalized_fnr` as the primary fairness result. This mode keeps the same deterministic, expectation-based soft-imputation risk scores as `conditional_soft_impute`, but then fits subgroup-specific decision thresholds on a calibration split with the objective of reducing `FNR disparity` before reporting final fairness on a disjoint holdout split. This preserves non-leaky probabilistic inference while avoiding same-sample threshold overfitting.
 
 ## Robustness Positioning (MI)
 
