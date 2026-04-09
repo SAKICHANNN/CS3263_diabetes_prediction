@@ -131,13 +131,7 @@ def evaluate_bn(bn, cases, threshold=0.40):
     specificity = tn / max(tn + fp, 1)
     ppv = tp / max(tp + fp, 1)
 
-    thresholds = np.linspace(0, 1, 100)
-    tprs, fprs = [], []
-    for t in thresholds:
-        pt = (y_prob >= t).astype(int)
-        tprs.append(np.sum((pt == 1) & (y_true == 1)) / max(np.sum(y_true == 1), 1))
-        fprs.append(np.sum((pt == 1) & (y_true == 0)) / max(np.sum(y_true == 0), 1))
-    auc = abs(np.trapezoid(tprs, fprs))
+    auc = _pairwise_auc(y_true, y_prob)
 
     return {
         "accuracy": round(accuracy, 4),
@@ -235,6 +229,20 @@ def _summary_stats(values):
     }
 
 
+def _pairwise_auc(y_true, y_score):
+    y_true = np.asarray(y_true, dtype=int)
+    y_score = np.asarray(y_score, dtype=float)
+    pos_scores = y_score[y_true == 1]
+    neg_scores = y_score[y_true == 0]
+    if pos_scores.size == 0 or neg_scores.size == 0:
+        return 0.0
+
+    wins = np.sum(pos_scores[:, None] > neg_scores[None, :])
+    ties = np.sum(pos_scores[:, None] == neg_scores[None, :])
+    total_pairs = pos_scores.size * neg_scores.size
+    return float((wins + 0.5 * ties) / total_pairs)
+
+
 def _compute_confusion_from_scores(rows, threshold):
     tp = tn = fp = fn = 0
     for prob, true in rows:
@@ -297,6 +305,16 @@ def _balanced_sample_metadata(calibration_mode):
         "calibration_split": calibration_mode,
         "report_split": "disjoint_balanced_case_control_split",
         "note": "Fairness subgroup metrics are reported on balanced case-control holdout samples for stable FNR/FPR comparison; overall accuracy fields are not prevalence-representative population estimates.",
+    }
+
+
+def _synthetic_sample_metadata():
+    return {
+        "sample_design_label": "synthetic_profiles",
+        "population_representative": False,
+        "calibration_split": "not_applicable",
+        "report_split": "synthetic_profiles",
+        "note": "Fallback fairness metrics are computed on a tiny synthetic profile set for schema continuity only and are not suitable for reporting claims.",
     }
 
 
@@ -386,7 +404,26 @@ def fairness_analysis(bn, primary_mode="conditional_soft_impute_equalized_fnr", 
         max_fnr = max(v["fnr"] for v in results.values())
         min_fnr = min(v["fnr"] for v in results.values())
         disparity = round(max_fnr - min_fnr, 4)
-        base = {"groups": results, "fnr_disparity": disparity, "fair": disparity <= 0.15, "source": "fallback_synthetic"}
+        total_tp = sum(v["tp"] for v in results.values())
+        total_tn = sum(v["tn"] for v in results.values())
+        total_fp = sum(v["fp"] for v in results.values())
+        total_fn = sum(v["fn"] for v in results.values())
+        sensitivity = total_tp / max(total_tp + total_fn, 1)
+        specificity = total_tn / max(total_tn + total_fp, 1)
+        accuracy = (total_tp + total_tn) / max(total_tp + total_tn + total_fp + total_fn, 1)
+        base = {
+            "groups": results,
+            "fnr_disparity": disparity,
+            "fair": disparity <= 0.15,
+            "source": "fallback_synthetic",
+            "overall": {
+                "accuracy": round(float(accuracy), 4),
+                "sensitivity": round(float(sensitivity), 4),
+                "specificity": round(float(specificity), 4),
+                "balanced_accuracy": round(float((sensitivity + specificity) / 2.0), 4),
+            },
+            "overall_metadata": _synthetic_sample_metadata(),
+        }
         return {**base, "fairness_mode": "fallback_synthetic", "mode_comparison": {"fallback_synthetic": {**base, "valid_for_reporting": True}}}
 
     brfss = pd.read_csv(BRFSS_PATH)
@@ -693,13 +730,7 @@ def evaluate_ood_mustafa(bn, mustafa_path=MUSTAFA_PATH, threshold=0.40, n_pos=60
         labels.append(int(row.diabetes))
     preds = np.array(preds)
     labels = np.array(labels)
-    thresholds = np.linspace(0, 1, 100)
-    tprs, fprs = [], []
-    for t in thresholds:
-        pt = (preds >= t).astype(int)
-        tprs.append(np.sum((pt == 1) & (labels == 1)) / max(np.sum(labels == 1), 1))
-        fprs.append(np.sum((pt == 1) & (labels == 0)) / max(np.sum(labels == 0), 1))
-    auc = abs(np.trapezoid(tprs, fprs))
+    auc = _pairwise_auc(labels, preds)
     pb = (preds >= threshold).astype(int)
     tp = int(np.sum((pb == 1) & (labels == 1)))
     tn = int(np.sum((pb == 0) & (labels == 0)))

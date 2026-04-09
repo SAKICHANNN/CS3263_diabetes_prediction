@@ -105,7 +105,7 @@ urgency level. They appear in `UTILITY_TABLE` on a scale of −30 to 95.
 | Urgency | DoNothing | MonitorHome | SeeGP | SeeDoctor |
 |---------|-----------|-------------|-------|-----------|
 | Low | **80** | 75 | 60 | 40 |
-| Moderate | 45 | 70 | **75** | 60 |
+| Moderate | 45 | **78** | 75 | 60 |
 | High | 10 | 50 | 80 | **85** |
 | Critical | **−30** | 20 | 70 | **95** |
 
@@ -116,15 +116,15 @@ Bold = optimal decision for that tier.
 | ID  | Decision | Urgency | Value | Justification | Citation |
 |-----|----------|---------|-------|---------------|----------|
 | E1  | DoNothing | Low | `80` | Highest score for this decision because at low risk, doing nothing is the correct action — it avoids unnecessary medical costs and anxiety. | **None** — clinical logic |
-| E2  | DoNothing | Moderate | `45` | Drops substantially. At moderate risk, inaction is sub-optimal: the patient should at minimum be monitoring. 45 is below MonitorHome (70) and SeeGP (75) to ensure those actions dominate. | **None** — designed to lose to monitoring actions |
+| E2  | DoNothing | Moderate | `45` | Drops substantially. At moderate risk, inaction is sub-optimal: the patient should at minimum be monitoring. 45 is below MonitorHome (78) and SeeGP (75) to ensure those actions dominate. | **None** — designed to lose to monitoring actions |
 | E3  | DoNothing | High | `10` | Near-neutral. Doing nothing at high risk is clinically dangerous, but a small positive value reflects that some high-risk patients do self-resolve or manage without formal intervention. | **None** — residual heuristic |
 | E4  | DoNothing | Critical | `−30` | **The only negative utility in the table.** This is intentional: at critical risk, inaction causes clinically measurable harm (delayed diagnosis, disease progression, complications). The negative value creates a qualitative decision shift that cannot be overridden by small constraint adjustments. | Inspired by: Knowler et al. 2002 [9] — showing that delay in intervention for high-risk individuals leads to significantly worse outcomes |
 | E5  | MonitorHome | Low | `75` | Slightly below DoNothing (80) because home monitoring at low risk, while harmless, wastes effort and may cause unnecessary anxiety. | **None** |
-| E6  | MonitorHome | Moderate | `70` | Good strategy at moderate risk — patient tracks glucose and weight without over-medicalising. Slightly below SeeGP (75) to reflect that professional oversight adds value. | **None** |
+| E6  | MonitorHome | Moderate | `78` | Optimal at moderate risk in the current workflow. Weekly home monitoring gives proportionate follow-up for borderline cases and intentionally keeps the MonitorHome-to-MDP branch reachable before clinical escalation. | **None** |
 | E7  | MonitorHome | High | `50` | Insufficient at high risk. Home monitoring delays professional diagnosis. Dominated by SeeGP (80) and SeeDoctor (85). | **None** |
 | E8  | MonitorHome | Critical | `20` | Very low but positive. Home monitoring at critical risk is nearly useless, but recognises that a patient doing something is marginally better than a patient doing nothing (−30). | **None** |
 | E9  | SeeGP | Low | `60` | Over-caution at low risk — a GP visit for a 3.9% probability patient consumes healthcare resources unnecessarily. Below DoNothing (80) and MonitorHome (75). | **None** |
-| E10 | SeeGP | Moderate | `75` | Optimal at moderate risk. A GP can order fasting glucose tests and advise lifestyle changes — the right level of care without over-escalating. | **None** |
+| E10 | SeeGP | Moderate | `75` | Strong but no longer optimal at moderate risk. A GP can still order fasting glucose tests and advise lifestyle changes, but the current workflow prefers an initial monitoring period for borderline cases before clinical escalation. | **None** |
 | E11 | SeeGP | High | `80` | Good but not optimal. At high risk, a GP is appropriate but a specialist/hospital visit adds value. SeeDoctor (85) slightly dominates. | **None** |
 | E12 | SeeGP | Critical | `70` | Significant risk of delay — a GP may not have the capacity or urgency to act on a critical case immediately. SeeDoctor (95) strongly dominates. | **None** |
 | E13 | SeeDoctor | Low | `40` | Lowest score for this decision at low risk. Specialist visits for a ~4% risk patient are an unnecessary use of resources and may increase patient anxiety disproportionately. | **None** |

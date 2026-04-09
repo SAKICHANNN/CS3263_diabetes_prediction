@@ -31,7 +31,7 @@ def build_validation_policy_metadata(threshold=0.40, scope="primary_validation")
     }
 
 
-def build_mdp_followup_plan(coord, pi_star, T_mat, horizon=7):
+def build_mdp_followup_plan(coord, pi_star, T_mat, has_glucose_observation=False, horizon=7):
     decision = coord["optimal_decision"]
     risk_tier = coord["risk_tier"]
 
@@ -49,11 +49,12 @@ def build_mdp_followup_plan(coord, pi_star, T_mat, horizon=7):
             "note": f"Coordinator selected {decision}, so the immediate clinical escalation stands without an MDP follow-up plan.",
         }
 
-    init_state = encode_state(risk_tier, 0, 0, 0)
+    tests_done = 1 if has_glucose_observation else 0
+    init_state = encode_state(risk_tier, tests_done, 0, 0)
     return {
         "plan": extract_plan(pi_star, T_mat, init_state, horizon=horizon),
         "initial_state": init_state,
-        "note": "MDP follow-up plan starts after the coordinator's MonitorHome decision without assuming tests or symptom logs were already completed.",
+        "note": "MDP follow-up plan starts after the coordinator's MonitorHome decision, carries forward whether glucose has already been observed, and does not assume symptom logs or clinician visits are already complete.",
     }
 
 
@@ -69,7 +70,7 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute_equal
     V_star, pi_star, iters = value_iteration(T_mat, R_mat)
     if verbose:
         print(f"  Value Iteration converged in {iters} iterations (gamma={GAMMA})")
-        print(f"  V*(first 8 states): {[round(v,2) for v in V_star[:8]]}")
+        print(f"  V*(first 8 states): {[round(float(v), 2) for v in V_star[:8]]}")
         print(f"  Optimal policy (first 8): {[ACTION_NAMES[p] for p in pi_star[:8]]}")
 
     if verbose:
@@ -100,7 +101,7 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute_equal
         print(f"  Sensitivity: {metrics['sensitivity']:.1%}")
         print(f"  Specificity: {metrics['specificity']:.1%}")
         print(f"  Precision:   {metrics['ppv']:.1%}")
-        print(f"  AUC (approx):{metrics['auc']:.3f}")
+        print(f"  AUC:         {metrics['auc']:.3f}")
         print("\n  Per-case results:")
         for c in metrics["per_case"]:
             flag = "OK" if c["pred"] == c["true"] else "!!"
@@ -116,10 +117,13 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute_equal
         print("-" * 65)
     nb = ablation_study(PRIMARY_EVAL_CASES)
     if verbose:
+        acc_delta = metrics["accuracy"] - nb["accuracy"]
+        sens_delta = metrics["sensitivity"] - nb["sensitivity"]
+        spec_delta = metrics["specificity"] - nb["specificity"]
         print("  Metric         Naive Bayes    Structured BN  Delta")
-        print(f"  Accuracy       {nb['accuracy']:.1%}          {metrics['accuracy']:.1%}          +{(metrics['accuracy']-nb['accuracy']):.1%}")
-        print(f"  Sensitivity    {nb['sensitivity']:.1%}          {metrics['sensitivity']:.1%}          +{(metrics['sensitivity']-nb['sensitivity']):.1%}")
-        print(f"  Specificity    {nb['specificity']:.1%}          {metrics['specificity']:.1%}          +{(metrics['specificity']-nb['specificity']):.1%}")
+        print(f"  Accuracy       {nb['accuracy']:.1%}          {metrics['accuracy']:.1%}          {acc_delta:+.1%}")
+        print(f"  Sensitivity    {nb['sensitivity']:.1%}          {metrics['sensitivity']:.1%}          {sens_delta:+.1%}")
+        print(f"  Specificity    {nb['specificity']:.1%}          {metrics['specificity']:.1%}          {spec_delta:+.1%}")
         print("\n  Internal sanity-check set:")
         print(f"  Dataset: {PIMA_HOLDOUT_INFO['dataset']}")
         print(f"  Role:    {PIMA_HOLDOUT_INFO['evaluation_role']}")
@@ -191,7 +195,7 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute_equal
             print(f"\n  [Agent 2 - ID] Urgency={coord['urgency']}  Decision={coord['optimal_decision']}  EU={coord['eu_optimal']}")
             print(f"    Action: {coord['action']}")
 
-        plan_bundle = build_mdp_followup_plan(coord, pi_star, T_mat, horizon=7)
+        plan_bundle = build_mdp_followup_plan(coord, pi_star, T_mat, has_glucose_observation=(g is not None), horizon=7)
         plan = plan_bundle["plan"]
         if verbose:
             print("\n  [Agent 3 - MDP Plan]")
@@ -199,7 +203,13 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute_equal
             for step in plan:
                 print(f"    Day {step['day']}: {step['state']}  -> {step['action']}")
 
-        demo_results[name] = {"bn": bn_result, "coordinator": coord, "plan": plan, "plan_note": plan_bundle["note"]}
+        demo_results[name] = {
+            "bn": bn_result,
+            "coordinator": coord,
+            "plan": plan,
+            "plan_note": plan_bundle["note"],
+            "initial_state": plan_bundle["initial_state"],
+        }
 
     if verbose:
         print("\n" + "-" * 65)
@@ -250,6 +260,7 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute_equal
                 "decision": v["coordinator"]["optimal_decision"],
                 "eu": v["coordinator"]["eu_optimal"],
                 "eu_scores": v["coordinator"]["eu_scores"],
+                "initial_state": v["initial_state"],
                 "plan_note": v["plan_note"],
                 "plan": v["plan"],
             }
