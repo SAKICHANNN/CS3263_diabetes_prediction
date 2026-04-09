@@ -17,6 +17,15 @@ from .mdp import ACTION_NAMES, GAMMA, build_transitions_rewards, encode_state, e
 from .paths import MUSTAFA_PATH, OUTPUTS_DIR, RESULTS_PATH
 
 
+def build_validation_policy_metadata(threshold=0.40):
+    return {
+        "policy_type": "global_threshold",
+        "threshold": float(threshold),
+        "scope": "primary_validation",
+        "note": "External validation metrics use a single global decision threshold and should not be conflated with BRFSS fairness-policy thresholds.",
+    }
+
+
 def build_mdp_followup_plan(coord, pi_star, T_mat, horizon=7):
     decision = coord["optimal_decision"]
     risk_tier = coord["risk_tier"]
@@ -65,8 +74,10 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute_equal
     bn = BayesianNetwork()
     metrics = evaluate_bn(bn, PRIMARY_EVAL_CASES)
     metrics["evaluation_info"] = PRIMARY_EVAL_INFO
+    metrics["classification_policy"] = build_validation_policy_metadata()
     internal_metrics = evaluate_bn(bn, PIMA_HOLDOUT_CASES)
     internal_metrics["evaluation_info"] = PIMA_HOLDOUT_INFO
+    internal_metrics["classification_policy"] = build_validation_policy_metadata()
 
     if verbose:
         print(f"  Dataset: {PRIMARY_EVAL_INFO['dataset']}")
@@ -74,6 +85,7 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute_equal
         print(f"  Indep.:  {'Yes' if PRIMARY_EVAL_INFO['independent'] else 'No'}")
         if "note" in PRIMARY_EVAL_INFO:
             print(f"  Note:    {PRIMARY_EVAL_INFO['note']}")
+        print("  Policy:  Global threshold 0.40 for external validation only.")
         cm = metrics["confusion_matrix"]
         print(f"\n  Confusion Matrix (threshold=0.40):")
         print("                 Pred=No   Pred=Yes")
@@ -122,6 +134,8 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute_equal
         print(f"\n  Max FNR disparity: {fairness['fnr_disparity']:.1%}")
         print(f"  Fairness (<=15% disparity): {'PASS' if fairness['fair'] else 'FAIL'}")
         print(f"  Fairness mode: {fairness.get('fairness_mode', fairness_mode)}")
+        if fairness.get("thresholds"):
+            print("  Note: Fairness uses BRFSS subgroup-specific thresholds and is reported separately from external validation metrics.")
         if "overall" in fairness:
             print(
                 "  Fairness overall: "
@@ -143,6 +157,7 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute_equal
 
     demo_patients = [
         ("Alice, 28F - Low risk", 88, 22.5, 28, 70, False, None),
+        ("Mia, 35F - MonitorHome follow-up", 100, 26.0, 35, 78, True, None),
         ("Bob, 45M - Moderate risk", 115, 30.5, 45, 82, False, None),
         ("Carol, 52F - High risk", 135, 35.0, 52, 86, True, {"cost_sensitive": True}),
         ("David, 60M - Critical", 158, 38.5, 60, 94, True, None),
@@ -207,6 +222,15 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute_equal
         "internal_holdout_metrics": internal_metrics,
         "ablation": nb,
         "fairness": fairness,
+        "reporting_policy": {
+            "external_validation_metrics": metrics["classification_policy"],
+            "fairness_policy": {
+                "policy_type": "group_specific_thresholds" if fairness.get("thresholds") else "global_threshold",
+                "thresholds": fairness.get("thresholds"),
+                "scope": "BRFSS_fairness_evaluation",
+                "note": "Fairness-policy thresholds are tuned on BRFSS subgroup scores and are reported separately from external validation metrics.",
+            },
+        },
         "mdp_iterations": iters,
         "gamma": GAMMA,
         "ood_mustafa": ood,
@@ -218,6 +242,9 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute_equal
                 "urgency": v["coordinator"]["urgency"],
                 "decision": v["coordinator"]["optimal_decision"],
                 "eu": v["coordinator"]["eu_optimal"],
+                "eu_scores": v["coordinator"]["eu_scores"],
+                "plan_note": v["plan_note"],
+                "plan": v["plan"],
             }
             for k, v in demo_results.items()
         },

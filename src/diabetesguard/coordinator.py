@@ -4,7 +4,7 @@ URGENCY_THRESHOLDS = [0.20, 0.40, 0.65]
 
 UTILITY_TABLE = {
     "DoNothing": [80, 45, 10, -30],
-    "MonitorHome": [75, 70, 50, 20],
+    "MonitorHome": [75, 78, 50, 20],
     "SeeGP": [60, 75, 80, 70],
     "SeeDoctor": [40, 60, 85, 95],
 }
