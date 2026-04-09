@@ -21,7 +21,9 @@ Each entry states **what the value is**, **why it was chosen**, and **what liter
 - [G. MDP Transition Probabilities](#g-mdp-transition-probabilities)
 - [H. MDP Reward Function](#h-mdp-reward-function)
 - [I. System-Level Parameters](#i-system-level-parameters)
-- [J. Simulation Priors (BRFSS Fairness Analysis)](#j-simulation-priors-brfss-fairness-analysis)
+- [J. Non-leaky Imputation for BRFSS Fairness](#j-non-leaky-imputation-for-brfss-fairness)
+- [K. Multiple Imputation and Pooled Fairness Reporting](#k-multiple-imputation-and-pooled-fairness-reporting)
+- [L. Assumptions and Limitations (Fairness Reporting)](#l-assumptions-and-limitations-fairness-reporting)
 - [References](#references)
 
 ---
@@ -74,7 +76,7 @@ These values appear in `PRIORS` and `CPT_BP_given_BMI`.
 | C1  | `P(Glucose)` | `[0.28, 0.30, 0.42]` (Low / Normal / High) | Pima dataset empirical | Pima is the only dataset in our pipeline with real fasting glucose. Proportions computed directly from N = 724 filtered rows. | Pima Indians Diabetes DB, UCI/Kaggle (uciml) |
 | C2  | `P(BMI)` | `[0.284, 0.370, 0.346]` (Normal / OW / Obese) | BRFSS 2015 empirical (N = 253,680) | Pima was heavily skewed (50% obese, 22% normal) due to its clinical recruitment of a high-risk cohort. BRFSS provides a far more representative general-population distribution. | CDC BRFSS 2015 [3] |
 | C3  | `P(Age)` | `[0.151, 0.498, 0.351]` (Young / Middle / Senior) | BRFSS 2015 empirical (N = 253,680) | Pima was 68% Young (all reproductive-age women), severely unrepresentative. BRFSS corrects this to a realistic adult age distribution. | CDC BRFSS 2015 [3] |
-| C4  | `P(FamilyHx)` | `[0.55, 0.45]` (No / Yes) | Pima dataset empirical | Computed from Pima rows where DiabetesPedigreeFunction ≥ 0.5 (see A13). BRFSS does not collect family history of diabetes, so Pima remains the only available source. Acknowledged limitation. | Pima Indians Diabetes DB, UCI/Kaggle (uciml) |
+| C4  | `P(FamilyHxProxy)` | `[0.55, 0.45]` (No / Yes) | Pima dataset empirical | Computed from Pima rows where DiabetesPedigreeFunction ≥ 0.5 (see A13). BRFSS does not collect true family history of diabetes, so this is treated as a hereditary-risk proxy prior, not recovered ground truth. | Pima Indians Diabetes DB, UCI/Kaggle (uciml) |
 | C5  | `P(BP | BMI)` CPT — overall table | See table in code | BRFSS 2015 empirical (N = 253,680) | Computed directly from BRFSS: `P(HighBP = 1 | BMI = Normal) = 0.279`, `P(HighBP = 1 | Overweight) = 0.416`, `P(HighBP = 1 | Obese) = 0.565`. These are the largest-sample empirical values available. | CDC BRFSS 2015 [3] |
 | C6  | Elevated / High split within `P(BP | BMI)` | `55 / 45` ratio | Clinical convention | BRFSS provides only a binary HighBP flag (0/1). To split the "HighBP = 1" mass into our Elevated and High states, a 55/45 split is applied. This approximates the ratio of Stage 1 to Stage 2 hypertension prevalence in the US adult population. | Muntner et al. 2020 [8] |
 
@@ -237,11 +239,36 @@ missing-data uncertainty into fairness outcomes.
 | K4  | Uncertainty reporting | `std`, `q025`, `q975`, `min`, `max` | Provides variance-aware fairness interpretation instead of a single point estimate only. |
 | K5  | Fairness decision rule | `mean(fnr_disparity) <= 0.15` | Maintains existing policy threshold while exposing interval spread for context. |
 
-Recommended reporting language:
+Recommended reporting hierarchy:
 
-- Use pooled means as primary comparators across methods.
-- Always include interval ranges for subgroup FNR/FPR and overall FNR disparity.
+- Use `conditional_soft_impute` as the primary fairness result in the main text.
+- Use `conditional_multiple_impute` as robustness/sensitivity analysis with interval reporting.
 - Keep label-conditioned leakage mode as invalid-for-reporting diagnostic only.
+
+---
+
+## L. Assumptions and Limitations (Fairness Reporting)
+
+The fairness results should be interpreted with the following explicit assumptions:
+
+1. **Conditional-independence simplification**  
+   In soft integration, missing states are combined as `P(Glucose | X) * P(FamilyHxProxy | X)`.
+   This assumes conditional independence between the two imputed variables given observed
+   covariates (`BMI`, `Age`, BP proxy). The assumption is pragmatic and may not hold exactly.
+
+2. **Domain-shift risk (Pima to BRFSS)**  
+   Imputation models are fit on Pima and applied to BRFSS. Population composition, prevalence,
+   and feature-label relations may differ, so external validity is limited.
+
+3. **Proxy-variable caveat**  
+   `FamilyHx` in this pipeline is a hereditary-risk proxy derived from Pima DPF thresholding,
+   not true family-history recovery in BRFSS. This proxy should be reported as
+   `FamilyHx proxy estimation`, not literal family-history imputation.
+
+4. **Result hierarchy rationale**  
+   Deterministic `conditional_soft_impute` is used as the primary reporting mode due to
+   reproducibility and stable expectation-based inference; MI is retained as uncertainty-aware
+   robustness evidence rather than replacement headline performance.
 
 ---
 

@@ -18,6 +18,8 @@
   - Project documentation and report assets.
   - `justification.md`: hardcoded value justification.
   - `refactor_log_2026-04-08.md`: refactor record and parity verification.
+  - `report_language_pack_soft_primary.md`: ready-to-paste report wording for soft-primary framing.
+  - `results_comparison_evidence.md`: concise evidence summary for output-diff based reporting.
 - `requirements.txt`
   - Python dependencies.
 - `.venv/`
