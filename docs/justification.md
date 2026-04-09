@@ -194,20 +194,25 @@ action `a` in risk state `s`.
 
 ---
 
-## J. Simulation Priors (BRFSS Fairness Analysis)
+## J. Non-leaky Imputation for BRFSS Fairness
 
-Because BRFSS does not collect fasting glucose or family history of diabetes, these two
-features must be simulated for the 150 fairness evaluation cases. The simulation priors below
-appear in `_sim_glucose_idx()` and `_sim_fhx_idx()`.
+BRFSS does not provide fasting glucose or family history of diabetes. Earlier experiments
+used label-conditioned simulation for these missing fields. That approach is now treated as
+invalid for reporting because it leaks outcome information into the model input.
 
-| ID  | Feature | Group | Simulated distribution | Justification | Citation |
-|-----|---------|-------|----------------------|---------------|----------|
-| J1  | Glucose | Diabetic (label = 1) | `[0.04, 0.16, 0.80]` (Low / Normal / High) | Most confirmed T2DM patients have fasting glucose ≥ 126 (High). ADA reports that high glucose is present in virtually all diagnosed T2DM cases by definition of the diagnostic criterion. 4% Low / 16% Normal accounts for patients with medically controlled glucose. | ADA 2023 [1] |
-| J2  | Glucose | Non-diabetic (label = 0) | `[0.42, 0.36, 0.22]` (Low / Normal / High) | Non-diabetics can have a wide range of glucose. 22% High reflects the Pima non-diabetic population's proportion of high-glucose individuals, and is consistent with the BRFSS prevalence of borderline-high glucose in the general US population. | Pima dataset empirical |
-| J3  | FamilyHx | Diabetic (label = 1) | `[0.35, 0.65]` (No / Yes) | Meta-analyses report that 40–65% of T2DM patients have a first-degree relative with diabetes. 65% Yes is a conservative estimate within this range. | Abbasi et al. 2013 [7] |
-| J4  | FamilyHx | Non-diabetic (label = 0) | `[0.65, 0.35]` (No / Yes) | Complement of J3. Also consistent with the Pima non-diabetic prior (DPF ≥ 0.5 rate ≈ 35%). | Abbasi et al. 2013 [7]; Pima dataset empirical |
-| J5  | BP proxy (BRFSS `HighBP = 1`) | — | Diastolic = **85 mmHg** | BRFSS records only a binary HighBP flag. A value of 85 mmHg places the patient squarely in Stage 1 hypertension (Elevated bucket: 80–89 mmHg), which is the most common hypertension stage in the general population. | Muntner et al. 2020 [8] |
-| J6  | BP proxy (BRFSS `HighBP = 0`) | — | Diastolic = **68 mmHg** | 68 mmHg is slightly below 70 mmHg, a typical normal diastolic BP for adults, placing the patient firmly in the Normal bucket (< 80 mmHg). | **None** — clinically plausible normal value |
+The fairness pipeline now uses non-leaky observed-covariate-conditioned imputation:
+
+- Inputs allowed for imputation: observed covariates only (`BMI`, `Age`, BP proxy from `HighBP`).
+- Forbidden inputs: `Diabetes_012`, derived label, or any outcome-derived signal.
+- Inference method: soft weighted marginalisation over imputed distributions for `Glucose` and `FamilyHx`.
+
+| ID  | Component | Method | Output | Justification | Citation |
+|-----|-----------|--------|--------|---------------|----------|
+| J1  | Glucose imputer | Multinomial logistic regression trained on Pima (`BMI`, `Age`, `BloodPressure`) | `P(Glucose bucket = Low/Normal/High \| observed)` | Keeps information about glucose risk without using BRFSS labels; maps directly to BN glucose states. | Pima dataset empirical |
+| J2  | FamilyHx proxy imputer | Group-conditional prior over `(BMI bucket, Age bucket, BP bucket)` using Pima DPF proxy (`DiabetesPedigreeFunction >= 0.5`) | `P(FamilyHx = No/Yes \| observed)` | BRFSS has no family history field; this is an explicit proxy estimator, not true family history recovery. | Pima dataset empirical |
+| J3  | Soft integration with BN | Weighted sum over all `Glucose x FamilyHx` states | `P(T2DM \| observed)` | More stable than hard single imputation and consistent with probabilistic inference. | **None** — probabilistic modeling principle |
+| J4  | BP proxy (BRFSS `HighBP = 1`) | Deterministic mapping | Diastolic = **85 mmHg** | BRFSS is binary for hypertension; 85 mmHg maps to Elevated bucket (80–89). | Muntner et al. 2020 [8] |
+| J5  | BP proxy (BRFSS `HighBP = 0`) | Deterministic mapping | Diastolic = **68 mmHg** | Clinically plausible normal diastolic value, maps to Normal bucket (<80). | **None** — clinically plausible normal value |
 
 ---
 

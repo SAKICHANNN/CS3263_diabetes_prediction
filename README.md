@@ -13,7 +13,7 @@
 - `data/raw/`
   - Input datasets (`diabetes.csv`, `diabetes_012_health_indicators_BRFSS2015.csv`, `diabetes_prediction_dataset.csv`).
 - `outputs/`
-  - Generated artifact (`results.json`).
+  - Generated artifacts (`results.json`, imputation artifacts, and comparison outputs).
 - `docs/`
   - Project documentation and report assets.
   - `justification.md`: hardcoded value justification.
@@ -41,6 +41,12 @@ Run:
 
 ```powershell
 .\.venv\Scripts\python.exe -m src.diabetesguard
+```
+
+Train BRFSS non-leaky imputers only:
+
+```powershell
+.\.venv\Scripts\python.exe -m src.diabetesguard --train-imputers
 ```
 
 ## Refactor Notes

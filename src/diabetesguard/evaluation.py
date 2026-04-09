@@ -4,6 +4,7 @@ import os
 import numpy as np
 import pandas as pd
 
+from .imputation import ensure_imputers_ready
 from .paths import BRFSS_PATH, MUSTAFA_PATH, PIMA_PATH
 
 
@@ -150,8 +151,23 @@ def _sim_fhx_idx(label, rng):
     return rng.choice([0, 1], p=[0.35, 0.65] if label == 1 else [0.65, 0.35])
 
 
-def fairness_analysis(bn):
+def _infer_with_soft_imputation(bn, base_evidence, glucose_probs, fhx_probs):
+    p_yes = 0.0
+    for g_idx in range(3):
+        for fh_idx in range(2):
+            w = float(glucose_probs[g_idx]) * float(fhx_probs[fh_idx])
+            if w <= 0:
+                continue
+            ev = {**base_evidence, "Glucose": g_idx, "FamilyHx": fh_idx}
+            p_yes += w * bn.infer(ev, compute_drivers=False)["p_yes"]
+    return float(p_yes)
+
+
+def fairness_analysis(bn, primary_mode="conditional_soft_impute"):
     rng = np.random.default_rng(42)
+    valid_modes = {"leakage_sim", "marginalise", "conditional_soft_impute"}
+    if primary_mode not in valid_modes:
+        raise ValueError(f"Unknown fairness mode: {primary_mode}")
 
     if not os.path.exists(BRFSS_PATH):
         groups_fb = {
@@ -178,14 +194,16 @@ def fairness_analysis(bn):
         max_fnr = max(v["fnr"] for v in results.values())
         min_fnr = min(v["fnr"] for v in results.values())
         disparity = round(max_fnr - min_fnr, 4)
-        return {"groups": results, "fnr_disparity": disparity, "fair": disparity <= 0.15, "source": "fallback_synthetic"}
+        base = {"groups": results, "fnr_disparity": disparity, "fair": disparity <= 0.15, "source": "fallback_synthetic"}
+        return {**base, "fairness_mode": "fallback_synthetic", "mode_comparison": {"fallback_synthetic": {**base, "valid_for_reporting": True}}}
 
     brfss = pd.read_csv(BRFSS_PATH)
     brfss = brfss[brfss.Diabetes_012 != 1].copy()
     brfss["label"] = (brfss.Diabetes_012 == 2).astype(int)
     brfss["age_group"] = pd.cut(brfss.Age, bins=[0, 4, 9, 13], labels=["Young", "Middle", "Senior"])
+    glucose_imputer, fhx_prior = ensure_imputers_ready()
 
-    def _eval_subgroup(age_val, sex_val, n_pos=25, n_neg=25, seed=42):
+    def _eval_subgroup(age_val, sex_val, mode, n_pos=25, n_neg=25, seed=42):
         mask = brfss.age_group == age_val
         if sex_val is not None:
             mask = mask & (brfss.Sex == sex_val)
@@ -198,16 +216,29 @@ def fairness_analysis(bn):
             age_num = _AGE_MIDPOINT.get(int(row.Age), 50)
             bp_val = 85 if row.HighBP == 1 else 68
             bmi_val = float(row.BMI)
-            g_idx = int(_sim_glucose_idx(row.label, rng))
-            fh_idx = int(_sim_fhx_idx(row.label, rng))
-            ev = {
-                "Glucose": g_idx,
+            sex_val_row = int(row.Sex) if "Sex" in row else None
+            base_ev = {
                 "BMI": 0 if bmi_val < 25 else (1 if bmi_val < 30 else 2),
                 "Age": 0 if age_num < 40 else (1 if age_num < 60 else 2),
                 "BP": 0 if bp_val < 80 else (1 if bp_val < 90 else 2),
-                "FamilyHx": fh_idx,
             }
-            p = bn.infer(ev, compute_drivers=False)["p_yes"]
+
+            if mode == "leakage_sim":
+                g_idx = int(_sim_glucose_idx(row.label, rng))
+                fh_idx = int(_sim_fhx_idx(row.label, rng))
+                ev = {
+                    **base_ev,
+                    "Glucose": g_idx,
+                    "FamilyHx": fh_idx,
+                }
+                p = bn.infer(ev, compute_drivers=False)["p_yes"]
+            elif mode == "marginalise":
+                p = bn.infer(base_ev, compute_drivers=False)["p_yes"]
+            else:
+                glucose_probs = glucose_imputer.predict_proba(bmi=bmi_val, age=age_num, bp_diastolic=bp_val)
+                fhx_probs = fhx_prior.predict_proba(bmi=bmi_val, age=age_num, bp_diastolic=bp_val, sex=sex_val_row)
+                p = _infer_with_soft_imputation(bn, base_ev, glucose_probs, fhx_probs)
+
             pred = 1 if p >= 0.40 else 0
             true = int(row.label)
             if pred == 1 and true == 1:
@@ -220,15 +251,37 @@ def fairness_analysis(bn):
                 fn += 1
         return {"tp": tp, "tn": tn, "fp": fp, "fn": fn, "fnr": round(fn / max(tp + fn, 1), 4), "fpr": round(fp / max(tn + fp, 1), 4), "n": n_pos + n_neg}
 
-    results = {
-        "Young_Female": _eval_subgroup("Young", 0, 25, 25, 42),
-        "Middle_Male": _eval_subgroup("Middle", 1, 25, 25, 43),
-        "Senior_Mixed": _eval_subgroup("Senior", None, 25, 25, 44),
+    def _eval_mode(mode):
+        mode_results = {
+            "Young_Female": _eval_subgroup("Young", 0, mode, 25, 25, 42),
+            "Middle_Male": _eval_subgroup("Middle", 1, mode, 25, 25, 43),
+            "Senior_Mixed": _eval_subgroup("Senior", None, mode, 25, 25, 44),
+        }
+        max_fnr = max(v["fnr"] for v in mode_results.values())
+        min_fnr = min(v["fnr"] for v in mode_results.values())
+        disparity = round(max_fnr - min_fnr, 4)
+        return {
+            "groups": mode_results,
+            "fnr_disparity": disparity,
+            "fair": disparity <= 0.15,
+            "source": "BRFSS_2015",
+        }
+
+    all_modes = {
+        "leakage_sim": _eval_mode("leakage_sim"),
+        "marginalise": _eval_mode("marginalise"),
+        "conditional_soft_impute": _eval_mode("conditional_soft_impute"),
     }
-    max_fnr = max(v["fnr"] for v in results.values())
-    min_fnr = min(v["fnr"] for v in results.values())
-    disparity = round(max_fnr - min_fnr, 4)
-    return {"groups": results, "fnr_disparity": disparity, "fair": disparity <= 0.15, "source": "BRFSS_2015"}
+    all_modes["leakage_sim"]["valid_for_reporting"] = False
+    all_modes["marginalise"]["valid_for_reporting"] = True
+    all_modes["conditional_soft_impute"]["valid_for_reporting"] = True
+
+    primary = all_modes[primary_mode]
+    return {
+        **primary,
+        "fairness_mode": primary_mode,
+        "mode_comparison": all_modes,
+    }
 
 
 def evaluate_ood_mustafa(bn, mustafa_path=MUSTAFA_PATH, threshold=0.40, n_pos=60, n_neg=60):
