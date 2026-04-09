@@ -115,6 +115,8 @@ def extract_plan(pi, T, initial_state, horizon=7):
     state = initial_state
     for day in range(1, horizon + 1):
         risk, tests, symptoms, doctor = decode_state(state)
+        if doctor == 1:
+            break
         risk_label = ["Low", "Moderate", "High", "Critical"][risk]
         state_desc = (
             f"Risk={risk_label}, Tests={'Done' if tests else 'Pending'}, "
@@ -124,6 +126,7 @@ def extract_plan(pi, T, initial_state, horizon=7):
         action = ACTION_NAMES[pi[state]]
         plan.append({"day": day, "state": state_desc, "action": action})
         state = int(np.argmax(T[state, pi[state], :]))
-        if doctor == 1:
+        _, _, _, next_doctor = decode_state(state)
+        if next_doctor == 1:
             break
     return plan
