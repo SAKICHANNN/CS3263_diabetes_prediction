@@ -29,21 +29,36 @@ def build_transitions_rewards():
     for s in range(N_STATES):
         risk, tests, symptoms, doctor = decode_state(s)
 
+        if doctor == 1:
+            # Once a clinician has been seen, planning stops; keep the state absorbing.
+            for a in range(N_ACTIONS):
+                T[s, a, s] = 1.0
+                R[s, a] = 0.0
+            continue
+
         for a, action in enumerate(ACTION_NAMES):
             if action == "DoGlucoseTest":
-                ns = encode_state(risk, 1, symptoms, doctor)
-                if risk < 3:
-                    ns_higher = encode_state(min(risk + 1, 3), 1, symptoms, doctor)
-                    T[s, a, ns] = 0.70
-                    T[s, a, ns_higher] = 0.30
+                if tests == 1:
+                    T[s, a, s] = 1.0
+                    R[s, a] = -2.0
                 else:
-                    T[s, a, ns] = 1.0
-                R[s, a] = [4, 5, 6, 4][risk]
+                    ns = encode_state(risk, 1, symptoms, doctor)
+                    if risk < 3:
+                        ns_higher = encode_state(min(risk + 1, 3), 1, symptoms, doctor)
+                        T[s, a, ns] = 0.70
+                        T[s, a, ns_higher] = 0.30
+                    else:
+                        T[s, a, ns] = 1.0
+                    R[s, a] = [4, 5, 6, 4][risk]
 
             elif action == "LogSymptoms":
-                ns = encode_state(risk, tests, 1, doctor)
-                T[s, a, ns] = 1.0
-                R[s, a] = [2, 3, 4, 4][risk]
+                if symptoms == 1:
+                    T[s, a, s] = 1.0
+                    R[s, a] = -1.0
+                else:
+                    ns = encode_state(risk, tests, 1, doctor)
+                    T[s, a, ns] = 1.0
+                    R[s, a] = [2, 3, 4, 4][risk]
 
             elif action == "LifestyleChange":
                 if risk > 0:
@@ -112,4 +127,3 @@ def extract_plan(pi, T, initial_state, horizon=7):
         if doctor == 1:
             break
     return plan
-
