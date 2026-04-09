@@ -1,0 +1,279 @@
+import math
+import os
+
+import numpy as np
+import pandas as pd
+
+from .paths import BRFSS_PATH, MUSTAFA_PATH, PIMA_PATH
+
+
+def _load_pima_test_cases():
+    if not os.path.exists(PIMA_PATH):
+        return [
+            ("Low-risk young female", 88, 22.5, 24, 70, False, 0),
+            ("Borderline glucose", 112, 27.0, 35, 78, False, 0),
+            ("Overweight + family hx", 118, 31.0, 38, 82, True, 1),
+            ("High glucose", 138, 28.5, 42, 75, False, 1),
+            ("Obese + older", 105, 36.0, 55, 88, False, 1),
+            ("Critical: all elevated", 155, 38.5, 60, 92, True, 1),
+            ("Partial data: no BP", 130, 33.0, 45, None, True, 1),
+            ("Partial data: no BMI", 142, None, 50, 85, True, 1),
+            ("Young + family history", 95, 24.0, 28, 72, True, 0),
+            ("Senior, low glucose", 98, 29.0, 65, 80, False, 0),
+        ]
+    df = pd.read_csv(PIMA_PATH)
+    df = df[(df.Glucose > 0) & (df.BMI > 0) & (df.BloodPressure > 0)].copy()
+    np.random.seed(2025)
+    pos = df[df.Outcome == 1].sample(60, random_state=2025)
+    neg = df[df.Outcome == 0].sample(60, random_state=2025)
+    test = pd.concat([pos, neg]).reset_index(drop=True)
+    cases = []
+    for i, row in test.iterrows():
+        name = f"Pima#{i:03d}_{'D' if row.Outcome == 1 else 'N'}"
+        cases.append(
+            (
+                name,
+                float(row.Glucose),
+                float(row.BMI),
+                float(row.Age),
+                float(row.BloodPressure),
+                bool(row.DiabetesPedigreeFunction >= 0.5),
+                int(row.Outcome),
+            )
+        )
+    return cases
+
+
+PIMA_TEST_CASES = _load_pima_test_cases()
+SYNTHETIC_CASES = PIMA_TEST_CASES
+
+
+def evaluate_bn(bn, cases, threshold=0.40):
+    y_true, y_pred, y_prob = [], [], []
+    for case in cases:
+        _, glucose, bmi, age, bp, family_hx, true_label = case
+        ev = bn.discretise(glucose=glucose, bmi=bmi, age=age, bp_diastolic=bp, family_hx=family_hx)
+        result = bn.infer(ev)
+        prob = result["p_yes"]
+        pred = 1 if prob >= threshold else 0
+        y_true.append(true_label)
+        y_pred.append(pred)
+        y_prob.append(prob)
+
+    y_true = np.array(y_true)
+    y_pred = np.array(y_pred)
+    y_prob = np.array(y_prob)
+    tp = int(np.sum((y_pred == 1) & (y_true == 1)))
+    tn = int(np.sum((y_pred == 0) & (y_true == 0)))
+    fp = int(np.sum((y_pred == 1) & (y_true == 0)))
+    fn = int(np.sum((y_pred == 0) & (y_true == 1)))
+
+    accuracy = (tp + tn) / len(y_true)
+    sensitivity = tp / max(tp + fn, 1)
+    specificity = tn / max(tn + fp, 1)
+    ppv = tp / max(tp + fp, 1)
+
+    thresholds = np.linspace(0, 1, 100)
+    tprs, fprs = [], []
+    for t in thresholds:
+        pt = (y_prob >= t).astype(int)
+        tprs.append(np.sum((pt == 1) & (y_true == 1)) / max(np.sum(y_true == 1), 1))
+        fprs.append(np.sum((pt == 1) & (y_true == 0)) / max(np.sum(y_true == 0), 1))
+    auc = abs(np.trapezoid(tprs, fprs))
+
+    return {
+        "accuracy": round(accuracy, 4),
+        "sensitivity": round(sensitivity, 4),
+        "specificity": round(specificity, 4),
+        "ppv": round(ppv, 4),
+        "auc": round(auc, 4),
+        "tp": tp,
+        "tn": tn,
+        "fp": fp,
+        "fn": fn,
+        "confusion_matrix": [[tn, fp], [fn, tp]],
+        "per_case": [
+            {"name": cases[i][0], "p_yes": round(float(y_prob[i]), 4), "pred": int(y_pred[i]), "true": int(y_true[i])}
+            for i in range(len(cases))
+        ],
+    }
+
+
+def ablation_study(cases):
+    naive_probs = []
+    for case in cases:
+        _, glucose, bmi, age, bp, family_hx, _ = case
+        logit = -3.20
+        if glucose is not None:
+            b = 0 if glucose < 100 else (1 if glucose < 126 else 2)
+            logit += [0, 0.80, 2.00][b]
+        if bmi is not None:
+            b = 0 if bmi < 25 else (1 if bmi < 30 else 2)
+            logit += [0, 0.50, 1.00][b]
+        if age is not None:
+            b = 0 if age < 40 else (1 if age < 60 else 2)
+            logit += [0, 0.55, 1.10][b]
+        if bp is not None:
+            b = 0 if bp < 80 else (1 if bp < 90 else 2)
+            logit += [0, 0.25, 0.45][b]
+        if family_hx is not None:
+            logit += 0.70 if family_hx else 0
+        naive_probs.append(1 / (1 + math.exp(-logit)))
+
+    y_true = [c[6] for c in cases]
+    preds = [1 if p >= 0.40 else 0 for p in naive_probs]
+    tp = sum(1 for p, t in zip(preds, y_true) if p == 1 and t == 1)
+    tn = sum(1 for p, t in zip(preds, y_true) if p == 0 and t == 0)
+    fp = sum(1 for p, t in zip(preds, y_true) if p == 1 and t == 0)
+    fn = sum(1 for p, t in zip(preds, y_true) if p == 0 and t == 1)
+    return {
+        "accuracy": round((tp + tn) / len(y_true), 4),
+        "sensitivity": round(tp / max(tp + fn, 1), 4),
+        "specificity": round(tn / max(tn + fp, 1), 4),
+        "tp": tp,
+        "tn": tn,
+        "fp": fp,
+        "fn": fn,
+    }
+
+
+_AGE_MIDPOINT = {1: 22, 2: 27, 3: 32, 4: 37, 5: 42, 6: 47, 7: 52, 8: 57, 9: 62, 10: 67, 11: 72, 12: 77, 13: 82}
+
+
+def _sim_glucose_idx(label, rng):
+    if label == 1:
+        return rng.choice([0, 1, 2], p=[0.04, 0.16, 0.80])
+    return rng.choice([0, 1, 2], p=[0.42, 0.36, 0.22])
+
+
+def _sim_fhx_idx(label, rng):
+    return rng.choice([0, 1], p=[0.35, 0.65] if label == 1 else [0.65, 0.35])
+
+
+def fairness_analysis(bn):
+    rng = np.random.default_rng(42)
+
+    if not os.path.exists(BRFSS_PATH):
+        groups_fb = {
+            "Young_Female": [(88, 24.0, 25, 70, False, 0), (100, 27.0, 30, 72, False, 0), (130, 31.0, 28, 78, True, 1), (142, 29.0, 32, 80, False, 1)],
+            "Middle_Male": [(95, 26.0, 45, 75, False, 0), (110, 28.5, 50, 78, False, 0), (128, 32.0, 48, 85, True, 1), (148, 35.0, 52, 88, True, 1)],
+            "Senior_Mixed": [(98, 25.0, 62, 78, False, 0), (105, 27.5, 65, 82, False, 0), (122, 33.0, 67, 88, True, 1), (140, 36.0, 70, 90, True, 1)],
+        }
+        results = {}
+        for group, profiles in groups_fb.items():
+            tp = tn = fp = fn = 0
+            for glucose, bmi, age, bp, family_hx, true_label in profiles:
+                ev = bn.discretise(glucose=glucose, bmi=bmi, age=age, bp_diastolic=bp, family_hx=family_hx)
+                p = bn.infer(ev, compute_drivers=False)["p_yes"]
+                pred = 1 if p >= 0.40 else 0
+                if pred == 1 and true_label == 1:
+                    tp += 1
+                elif pred == 0 and true_label == 0:
+                    tn += 1
+                elif pred == 1 and true_label == 0:
+                    fp += 1
+                else:
+                    fn += 1
+            results[group] = {"tp": tp, "tn": tn, "fp": fp, "fn": fn, "fnr": round(fn / max(tp + fn, 1), 4), "fpr": round(fp / max(tn + fp, 1), 4), "n": len(profiles)}
+        max_fnr = max(v["fnr"] for v in results.values())
+        min_fnr = min(v["fnr"] for v in results.values())
+        disparity = round(max_fnr - min_fnr, 4)
+        return {"groups": results, "fnr_disparity": disparity, "fair": disparity <= 0.15, "source": "fallback_synthetic"}
+
+    brfss = pd.read_csv(BRFSS_PATH)
+    brfss = brfss[brfss.Diabetes_012 != 1].copy()
+    brfss["label"] = (brfss.Diabetes_012 == 2).astype(int)
+    brfss["age_group"] = pd.cut(brfss.Age, bins=[0, 4, 9, 13], labels=["Young", "Middle", "Senior"])
+
+    def _eval_subgroup(age_val, sex_val, n_pos=25, n_neg=25, seed=42):
+        mask = brfss.age_group == age_val
+        if sex_val is not None:
+            mask = mask & (brfss.Sex == sex_val)
+        sub = brfss[mask].dropna()
+        pos = sub[sub.label == 1].sample(n_pos, random_state=seed)
+        neg = sub[sub.label == 0].sample(n_neg, random_state=seed)
+        grp = pd.concat([pos, neg])
+        tp = tn = fp = fn = 0
+        for _, row in grp.iterrows():
+            age_num = _AGE_MIDPOINT.get(int(row.Age), 50)
+            bp_val = 85 if row.HighBP == 1 else 68
+            bmi_val = float(row.BMI)
+            g_idx = int(_sim_glucose_idx(row.label, rng))
+            fh_idx = int(_sim_fhx_idx(row.label, rng))
+            ev = {
+                "Glucose": g_idx,
+                "BMI": 0 if bmi_val < 25 else (1 if bmi_val < 30 else 2),
+                "Age": 0 if age_num < 40 else (1 if age_num < 60 else 2),
+                "BP": 0 if bp_val < 80 else (1 if bp_val < 90 else 2),
+                "FamilyHx": fh_idx,
+            }
+            p = bn.infer(ev, compute_drivers=False)["p_yes"]
+            pred = 1 if p >= 0.40 else 0
+            true = int(row.label)
+            if pred == 1 and true == 1:
+                tp += 1
+            elif pred == 0 and true == 0:
+                tn += 1
+            elif pred == 1 and true == 0:
+                fp += 1
+            else:
+                fn += 1
+        return {"tp": tp, "tn": tn, "fp": fp, "fn": fn, "fnr": round(fn / max(tp + fn, 1), 4), "fpr": round(fp / max(tn + fp, 1), 4), "n": n_pos + n_neg}
+
+    results = {
+        "Young_Female": _eval_subgroup("Young", 0, 25, 25, 42),
+        "Middle_Male": _eval_subgroup("Middle", 1, 25, 25, 43),
+        "Senior_Mixed": _eval_subgroup("Senior", None, 25, 25, 44),
+    }
+    max_fnr = max(v["fnr"] for v in results.values())
+    min_fnr = min(v["fnr"] for v in results.values())
+    disparity = round(max_fnr - min_fnr, 4)
+    return {"groups": results, "fnr_disparity": disparity, "fair": disparity <= 0.15, "source": "BRFSS_2015"}
+
+
+def evaluate_ood_mustafa(bn, mustafa_path=MUSTAFA_PATH, threshold=0.40, n_pos=60, n_neg=60):
+    if not os.path.exists(mustafa_path):
+        return {"error": "Mustafa dataset not found", "path": mustafa_path}
+    df = pd.read_csv(mustafa_path)
+    df = df[df.gender != "Other"].copy()
+    np.random.seed(99)
+    pos = df[df.diabetes == 1].sample(n_pos, random_state=99)
+    neg = df[df.diabetes == 0].sample(n_neg, random_state=99)
+    test = pd.concat([pos, neg]).reset_index(drop=True)
+    preds, labels = [], []
+    for _, row in test.iterrows():
+        bp_val = 85 if row.hypertension == 1 else 68
+        ev = bn.discretise(glucose=None, bmi=float(row.bmi), age=float(row.age), bp_diastolic=bp_val, family_hx=None)
+        p = bn.infer(ev, compute_drivers=False)["p_yes"]
+        preds.append(p)
+        labels.append(int(row.diabetes))
+    preds = np.array(preds)
+    labels = np.array(labels)
+    thresholds = np.linspace(0, 1, 100)
+    tprs, fprs = [], []
+    for t in thresholds:
+        pt = (preds >= t).astype(int)
+        tprs.append(np.sum((pt == 1) & (labels == 1)) / max(np.sum(labels == 1), 1))
+        fprs.append(np.sum((pt == 1) & (labels == 0)) / max(np.sum(labels == 0), 1))
+    auc = abs(np.trapezoid(tprs, fprs))
+    pb = (preds >= threshold).astype(int)
+    tp = int(np.sum((pb == 1) & (labels == 1)))
+    tn = int(np.sum((pb == 0) & (labels == 0)))
+    fp = int(np.sum((pb == 1) & (labels == 0)))
+    fn = int(np.sum((pb == 0) & (labels == 1)))
+    return {
+        "dataset": "Mustafa_iammustafatz",
+        "n": n_pos + n_neg,
+        "features_used": ["BMI", "Age", "BloodPressure(hypertension proxy)"],
+        "features_marginalised": ["Glucose", "FamilyHx"],
+        "auc": round(float(auc), 4),
+        "accuracy": round((tp + tn) / (n_pos + n_neg), 4),
+        "sensitivity": round(tp / max(tp + fn, 1), 4),
+        "specificity": round(tn / max(tn + fp, 1), 4),
+        "tp": tp,
+        "tn": tn,
+        "fp": fp,
+        "fn": fn,
+        "note": "Glucose excluded (near-tautological in Mustafa: all diabetics have glucose>=126). VE marginalises Glucose and FamilyHx.",
+    }
+

@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.DS_Store
+
+# Local outputs
+outputs/
+
+# Raw datasets (keep repository lightweight)
+data/raw/
+data/*.csv

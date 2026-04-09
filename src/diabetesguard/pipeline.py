@@ -1,0 +1,158 @@
+import json
+import os
+
+from .bn import BayesianNetwork
+from .coordinator import coordinator_agent
+from .evaluation import SYNTHETIC_CASES, ablation_study, evaluate_bn, evaluate_ood_mustafa, fairness_analysis
+from .mdp import ACTION_NAMES, GAMMA, build_transitions_rewards, encode_state, extract_plan, value_iteration
+from .paths import MUSTAFA_PATH, OUTPUTS_DIR, RESULTS_PATH
+
+
+def run_full_pipeline(verbose=True):
+    if verbose:
+        print("=" * 65)
+        print("  DiabetesGuard - CS3263 Project: Full System Run")
+        print("=" * 65)
+
+    if verbose:
+        print("\n[MDP] Building transition/reward matrices...")
+    T_mat, R_mat = build_transitions_rewards()
+    V_star, pi_star, iters = value_iteration(T_mat, R_mat)
+    if verbose:
+        print(f"  Value Iteration converged in {iters} iterations (gamma={GAMMA})")
+        print(f"  V*(first 8 states): {[round(v,2) for v in V_star[:8]]}")
+        print(f"  Optimal policy (first 8): {[ACTION_NAMES[p] for p in pi_star[:8]]}")
+
+    if verbose:
+        print("\n" + "-" * 65)
+        print("[Evaluation] BN Performance on Synthetic Test Cases")
+        print("-" * 65)
+    bn = BayesianNetwork()
+    metrics = evaluate_bn(bn, SYNTHETIC_CASES)
+
+    if verbose:
+        cm = metrics["confusion_matrix"]
+        print(f"\n  Confusion Matrix (threshold=0.40):")
+        print("                 Pred=No   Pred=Yes")
+        print(f"  Actual=No        {cm[0][0]:3d}       {cm[0][1]:3d}")
+        print(f"  Actual=Yes       {cm[1][0]:3d}       {cm[1][1]:3d}")
+        print(f"\n  Accuracy:    {metrics['accuracy']:.1%}")
+        print(f"  Sensitivity: {metrics['sensitivity']:.1%}")
+        print(f"  Specificity: {metrics['specificity']:.1%}")
+        print(f"  Precision:   {metrics['ppv']:.1%}")
+        print(f"  AUC (approx):{metrics['auc']:.3f}")
+        print("\n  Per-case results:")
+        for c in metrics["per_case"]:
+            flag = "OK" if c["pred"] == c["true"] else "!!"
+            print(
+                f"  [{flag}] {c['name']:<32} P(T2DM)={c['p_yes']:.1%}  "
+                f"Pred={'Yes' if c['pred'] else 'No ':3}  "
+                f"True={'Yes' if c['true'] else 'No'}"
+            )
+
+    if verbose:
+        print("\n" + "-" * 65)
+        print("[Ablation] Structured BN vs Naive Bayes")
+        print("-" * 65)
+    nb = ablation_study(SYNTHETIC_CASES)
+    if verbose:
+        print("  Metric         Naive Bayes    Structured BN  Delta")
+        print(f"  Accuracy       {nb['accuracy']:.1%}          {metrics['accuracy']:.1%}          +{(metrics['accuracy']-nb['accuracy']):.1%}")
+        print(f"  Sensitivity    {nb['sensitivity']:.1%}          {metrics['sensitivity']:.1%}          +{(metrics['sensitivity']-nb['sensitivity']):.1%}")
+        print(f"  Specificity    {nb['specificity']:.1%}          {metrics['specificity']:.1%}          +{(metrics['specificity']-nb['specificity']):.1%}")
+
+    if verbose:
+        print("\n" + "-" * 65)
+        print("[Responsible AI] Fairness - FNR across subgroups")
+        print("-" * 65)
+    fairness = fairness_analysis(bn)
+    if verbose:
+        for group, vals in fairness["groups"].items():
+            print(f"  {group:<20}  FNR={vals['fnr']:.1%}  FPR={vals['fpr']:.1%}")
+        print(f"\n  Max FNR disparity: {fairness['fnr_disparity']:.1%}")
+        print(f"  Fairness (<=15% disparity): {'PASS' if fairness['fair'] else 'FAIL'}")
+
+    if verbose:
+        print("\n" + "-" * 65)
+        print("[Demo] Patient Pipeline Walkthroughs")
+        print("-" * 65)
+
+    demo_patients = [
+        ("Alice, 28F - Low risk", 88, 22.5, 28, 70, False, None),
+        ("Bob, 45M - Moderate risk", 115, 30.5, 45, 82, False, None),
+        ("Carol, 52F - High risk", 135, 35.0, 52, 86, True, {"cost_sensitive": True}),
+        ("David, 60M - Critical", 158, 38.5, 60, 94, True, None),
+        ("Eve - Partial data (no BP)", 130, 33.0, 40, None, True, {"low_confidence": True}),
+    ]
+
+    demo_results = {}
+    for name, g, b, a, bp, fh, constraints in demo_patients:
+        if verbose:
+            print(f"\n{'='*60}")
+            print(f"  PATIENT: {name}")
+            print(f"{'='*60}")
+            print(f"  Inputs: Glucose={g}, BMI={b}, Age={a}, BP={bp}, FamilyHx={fh}")
+
+        evidence = bn.discretise(glucose=g, bmi=b, age=a, bp_diastolic=bp, family_hx=fh)
+        bn_result = bn.infer(evidence)
+        if verbose:
+            print(f"\n  [Agent 1 - BN] P(T2DM=Yes)={bn_result['p_yes']:.1%}  Confidence={bn_result['confidence']}")
+            for d in bn_result["top_drivers"]:
+                print(f"    Driver: {d['feature']} (impact +{d['impact']:.1%})")
+
+        coord = coordinator_agent(bn_result["p_yes"], constraints)
+        if verbose:
+            print(f"\n  [Agent 2 - ID] Urgency={coord['urgency']}  Decision={coord['optimal_decision']}  EU={coord['eu_optimal']}")
+            print(f"    Action: {coord['action']}")
+
+        init_state = encode_state(coord["risk_tier"], 0, 0, 0)
+        plan = extract_plan(pi_star, T_mat, init_state, horizon=7)
+        if verbose:
+            print("\n  [Agent 3 - MDP Plan]")
+            for step in plan:
+                print(f"    Day {step['day']}: {step['state']}  -> {step['action']}")
+
+        demo_results[name] = {"bn": bn_result, "coordinator": coord, "plan": plan}
+
+    if verbose:
+        print("\n" + "-" * 65)
+        print("[OOD Validation] Mustafa Dataset (BMI+Age+BP only, Glucose marginalised)")
+        print("-" * 65)
+    ood = evaluate_ood_mustafa(bn, MUSTAFA_PATH)
+    if verbose:
+        if "error" not in ood:
+            print(f"  AUC:         {ood['auc']:.3f}")
+            print(f"  Accuracy:    {ood['accuracy']:.1%}")
+            print(f"  Sensitivity: {ood['sensitivity']:.1%}")
+            print(f"  Specificity: {ood['specificity']:.1%}")
+            print(f"  CM: TP={ood['tp']} TN={ood['tn']} FP={ood['fp']} FN={ood['fn']}")
+        else:
+            print(f"  Skipped: {ood['error']}")
+
+    export = {
+        "metrics": metrics,
+        "ablation": nb,
+        "fairness": fairness,
+        "mdp_iterations": iters,
+        "gamma": GAMMA,
+        "ood_mustafa": ood,
+        "v_star": [round(v, 3) for v in V_star.tolist()],
+        "policy": [ACTION_NAMES[p] for p in pi_star.tolist()],
+        "demo_results": {
+            k: {
+                "p_yes": v["bn"]["p_yes"],
+                "urgency": v["coordinator"]["urgency"],
+                "decision": v["coordinator"]["optimal_decision"],
+                "eu": v["coordinator"]["eu_optimal"],
+            }
+            for k, v in demo_results.items()
+        },
+    }
+    return export
+
+
+def write_results(export, output_path=RESULTS_PATH):
+    os.makedirs(OUTPUTS_DIR, exist_ok=True)
+    with open(output_path, "w", encoding="utf-8") as f:
+        json.dump(export, f, indent=2)
+
