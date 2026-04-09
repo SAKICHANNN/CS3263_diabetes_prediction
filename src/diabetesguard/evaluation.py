@@ -632,7 +632,7 @@ def fairness_analysis(bn, primary_mode="conditional_soft_impute_equalized_fnr", 
     eo_thresholds, _ = _optimise_equalized_fnr_thresholds(soft_scored_groups_fit, target_disparity=0.15, baseline_threshold=0.40)
     eo_eval = _attach_sample_metadata(
         _evaluate_scored_groups(soft_scored_groups_report, eo_thresholds),
-        calibration_mode="disjoint_balanced_case_control_split",
+        calibration_mode="balanced_case_control_calibration_split",
     )
     eo_mode = {
         **eo_eval,

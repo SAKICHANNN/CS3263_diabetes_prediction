@@ -6,7 +6,7 @@ Because BRFSS does not provide fasting glucose or true family-history labels, we
 
 ## Primary Result Positioning
 
-We report `conditional_soft_impute_equalized_fnr` as the primary fairness result. This mode keeps the same deterministic, expectation-based soft-imputation risk scores as `conditional_soft_impute`, but then fits subgroup-specific decision thresholds on a calibration split with the objective of reducing `FNR disparity` before reporting final fairness on a disjoint holdout split. This preserves non-leaky probabilistic inference while avoiding same-sample threshold overfitting.
+We treat `conditional_soft_impute_equalized_fnr` as the primary fairness audit because it keeps the same deterministic, expectation-based soft-imputation risk scores as `conditional_soft_impute`, but then fits subgroup-specific decision thresholds on a calibration split before reporting final fairness on a disjoint holdout split. This preserves non-leaky probabilistic inference while avoiding same-sample threshold overfitting. If the holdout result still fails the fairness target, the report should state that explicitly rather than presenting the mode as a successful mitigation.
 
 ## Robustness Positioning (MI)
 
@@ -22,4 +22,4 @@ Our reporting interpretation depends on three explicit assumptions: (1) a simpli
 
 ## Conclusion Wording (Recommended)
 
-Overall, the updated pipeline improves methodological validity by eliminating label leakage and explicitly propagating missing-data uncertainty into fairness evaluation. We therefore present `conditional_soft_impute_equalized_fnr` as the main reported result, retain `conditional_soft_impute` as a fixed-threshold comparator, and use `conditional_multiple_impute` to confirm robustness under stochastic imputation, while transparently documenting proxy-variable and domain-shift limitations.
+Overall, the updated pipeline improves methodological validity by eliminating label leakage and explicitly propagating missing-data uncertainty into fairness evaluation. We therefore present `conditional_soft_impute_equalized_fnr` as the main fairness-audit mode, retain `conditional_soft_impute` as a fixed-threshold comparator, and use `conditional_multiple_impute` to confirm robustness under stochastic imputation. If the holdout equalized-FNR result does not meet the project threshold, that failure should be reported directly alongside the comparator results.

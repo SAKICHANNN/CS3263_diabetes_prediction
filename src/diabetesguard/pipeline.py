@@ -235,7 +235,7 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute_equal
                 "policy_type": "group_specific_thresholds" if fairness.get("thresholds") else "global_threshold",
                 "thresholds": fairness.get("thresholds"),
                 "scope": "BRFSS_fairness_evaluation",
-                "note": "Fairness-policy thresholds are tuned on BRFSS subgroup scores and are reported separately from external validation metrics.",
+                "note": "Fairness-policy thresholds are fitted on BRFSS subgroup calibration splits and reported on disjoint balanced holdout splits, separately from external validation metrics.",
             },
         },
         "mdp_iterations": iters,
