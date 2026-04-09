@@ -1,5 +1,6 @@
 import math
 import os
+from itertools import product
 
 import numpy as np
 import pandas as pd
@@ -178,8 +179,119 @@ def _summary_stats(values):
     }
 
 
+def _compute_confusion_from_scores(rows, threshold):
+    tp = tn = fp = fn = 0
+    for prob, true in rows:
+        pred = 1 if prob >= threshold else 0
+        if pred == 1 and true == 1:
+            tp += 1
+        elif pred == 0 and true == 0:
+            tn += 1
+        elif pred == 1 and true == 0:
+            fp += 1
+        else:
+            fn += 1
+    return {
+        "tp": tp,
+        "tn": tn,
+        "fp": fp,
+        "fn": fn,
+        "fnr": round(fn / max(tp + fn, 1), 4),
+        "fpr": round(fp / max(tn + fp, 1), 4),
+        "n": int(len(rows)),
+    }
+
+
+def _evaluate_scored_groups(scored_groups, thresholds):
+    mode_results = {}
+    total_tp = total_tn = total_fp = total_fn = 0
+    for group_name, rows in scored_groups.items():
+        threshold = thresholds[group_name] if isinstance(thresholds, dict) else thresholds
+        stats = _compute_confusion_from_scores(rows, threshold)
+        mode_results[group_name] = stats
+        total_tp += stats["tp"]
+        total_tn += stats["tn"]
+        total_fp += stats["fp"]
+        total_fn += stats["fn"]
+
+    max_fnr = max(v["fnr"] for v in mode_results.values())
+    min_fnr = min(v["fnr"] for v in mode_results.values())
+    disparity = round(max_fnr - min_fnr, 4)
+    sensitivity = total_tp / max(total_tp + total_fn, 1)
+    specificity = total_tn / max(total_tn + total_fp, 1)
+    accuracy = (total_tp + total_tn) / max(total_tp + total_tn + total_fp + total_fn, 1)
+    return {
+        "groups": mode_results,
+        "fnr_disparity": disparity,
+        "fair": disparity <= 0.15,
+        "source": "BRFSS_2015",
+        "overall": {
+            "accuracy": round(float(accuracy), 4),
+            "sensitivity": round(float(sensitivity), 4),
+            "specificity": round(float(specificity), 4),
+            "balanced_accuracy": round(float((sensitivity + specificity) / 2.0), 4),
+        },
+    }
+
+
+def _candidate_thresholds(rows, baseline_threshold=0.40):
+    probs = sorted({round(float(prob), 6) for prob, _ in rows})
+    candidates = {round(float(baseline_threshold), 6)}
+    for prob in probs:
+        candidates.add(prob)
+        candidates.add(round(max(0.0, prob - 1e-6), 6))
+    return sorted(candidates)
+
+
+def _optimise_equalized_fnr_thresholds(scored_groups, target_disparity=0.15, baseline_threshold=0.40):
+    group_names = list(scored_groups.keys())
+    candidate_map = {group_name: _candidate_thresholds(rows, baseline_threshold=baseline_threshold) for group_name, rows in scored_groups.items()}
+    best = None
+    best_thresholds = None
+    best_eval = None
+
+    def _objective(eval_result, thresholds):
+        disparity = float(eval_result["fnr_disparity"])
+        overall = eval_result["overall"]
+        max_fpr = max(group["fpr"] for group in eval_result["groups"].values())
+        threshold_shift = sum(abs(float(thresholds[group_name]) - baseline_threshold) for group_name in group_names)
+        meets_target = disparity <= target_disparity
+        if meets_target:
+            return (
+                0,
+                -float(overall["balanced_accuracy"]),
+                max_fpr,
+                disparity,
+                threshold_shift,
+            )
+        return (
+            1,
+            disparity,
+            -float(overall["balanced_accuracy"]),
+            max_fpr,
+            threshold_shift,
+        )
+
+    for threshold_tuple in product(*[candidate_map[group_name] for group_name in group_names]):
+        thresholds = {group_name: float(threshold_tuple[idx]) for idx, group_name in enumerate(group_names)}
+        eval_result = _evaluate_scored_groups(scored_groups, thresholds)
+        objective = _objective(eval_result, thresholds)
+        if best is None or objective < best:
+            best = objective
+            best_thresholds = thresholds
+            best_eval = eval_result
+
+    return best_thresholds, best_eval
+
+
 def fairness_analysis(bn, primary_mode="conditional_soft_impute", mi_draws=30, mi_seed=4242):
-    valid_modes = {"leakage_sim", "marginalise", "conditional_soft_impute", "conditional_multiple_impute"}
+    valid_modes = {
+        "leakage_sim",
+        "marginalise",
+        "conditional_soft_impute",
+        "conditional_soft_impute_equalized_fnr",
+        "conditional_multiple_impute",
+    }
     if primary_mode not in valid_modes:
         raise ValueError(f"Unknown fairness mode: {primary_mode}")
 
@@ -292,11 +404,24 @@ def fairness_analysis(bn, primary_mode="conditional_soft_impute", mi_draws=30, m
         max_fnr = max(v["fnr"] for v in mode_results.values())
         min_fnr = min(v["fnr"] for v in mode_results.values())
         disparity = round(max_fnr - min_fnr, 4)
+        total_tp = sum(v["tp"] for v in mode_results.values())
+        total_tn = sum(v["tn"] for v in mode_results.values())
+        total_fp = sum(v["fp"] for v in mode_results.values())
+        total_fn = sum(v["fn"] for v in mode_results.values())
+        sensitivity = total_tp / max(total_tp + total_fn, 1)
+        specificity = total_tn / max(total_tn + total_fp, 1)
+        accuracy = (total_tp + total_tn) / max(total_tp + total_tn + total_fp + total_fn, 1)
         return {
             "groups": mode_results,
             "fnr_disparity": disparity,
             "fair": disparity <= 0.15,
             "source": "BRFSS_2015",
+            "overall": {
+                "accuracy": round(float(accuracy), 4),
+                "sensitivity": round(float(sensitivity), 4),
+                "specificity": round(float(specificity), 4),
+                "balanced_accuracy": round(float((sensitivity + specificity) / 2.0), 4),
+            },
         }
 
     def _pool_mi_draws(draw_mode_results, draw_seeds):
@@ -330,6 +455,12 @@ def fairness_analysis(bn, primary_mode="conditional_soft_impute", mi_draws=30, m
             "fnr_disparity": disparity_summary["mean"],
             "fair": disparity_summary["mean"] <= 0.15,
             "source": "BRFSS_2015",
+            "overall": {
+                "accuracy": round(float(np.mean([d["overall"]["accuracy"] for d in draw_mode_results])), 4),
+                "sensitivity": round(float(np.mean([d["overall"]["sensitivity"] for d in draw_mode_results])), 4),
+                "specificity": round(float(np.mean([d["overall"]["specificity"] for d in draw_mode_results])), 4),
+                "balanced_accuracy": round(float(np.mean([d["overall"]["balanced_accuracy"] for d in draw_mode_results])), 4),
+            },
             "mi_config": {
                 "m_draws": int(len(draw_mode_results)),
                 "base_seed": int(mi_seed),
@@ -361,17 +492,51 @@ def fairness_analysis(bn, primary_mode="conditional_soft_impute", mi_draws=30, m
         mi_draw_results.append(_eval_mode("conditional_multiple_impute", draw_rng=draw_rng))
         mi_draw_seeds.append(draw_seed)
 
+    soft_scored_groups = {}
+    for group_name, grp in subgroup_data.items():
+        soft_scored_groups[group_name] = []
+        for _, row in grp.iterrows():
+            age_num = _AGE_MIDPOINT.get(int(row.Age), 50)
+            bp_val = 85 if row.HighBP == 1 else 68
+            bp_high_flag = int(row.HighBP)
+            bmi_val = float(row.BMI)
+            base_ev = {
+                "BMI": 0 if bmi_val < 25 else (1 if bmi_val < 30 else 2),
+                "Age": 0 if age_num < 40 else (1 if age_num < 60 else 2),
+                "BP": 0 if bp_val < 80 else (1 if bp_val < 90 else 2),
+            }
+            glucose_probs = glucose_imputer.predict_proba(bmi=bmi_val, age=age_num, bp_high_flag=bp_high_flag)
+            fhx_probs = fhx_estimator.predict_proba(bmi=bmi_val, age=age_num, bp_high_flag=bp_high_flag)
+            prob = _infer_with_soft_imputation(bn, base_ev, glucose_probs, fhx_probs)
+            soft_scored_groups[group_name].append((float(prob), int(row.label)))
+
+    eo_thresholds, eo_eval = _optimise_equalized_fnr_thresholds(soft_scored_groups, target_disparity=0.15, baseline_threshold=0.40)
+    eo_mode = {
+        **eo_eval,
+        "threshold_strategy": "group_specific_equalized_fnr_search",
+        "thresholds": {group_name: round(float(threshold), 6) for group_name, threshold in eo_thresholds.items()},
+        "optimisation_target": {
+            "fairness_metric": "fnr_disparity",
+            "target_max_disparity": 0.15,
+            "secondary_objective": "maximise_balanced_accuracy_then_minimise_max_fpr",
+            "baseline_threshold": 0.40,
+        },
+    }
+
     all_modes = {
         "leakage_sim": _eval_mode("leakage_sim", leakage_rng=np.random.default_rng(42)),
         "marginalise": _eval_mode("marginalise"),
         "conditional_soft_impute": _eval_mode("conditional_soft_impute"),
+        "conditional_soft_impute_equalized_fnr": eo_mode,
         "conditional_multiple_impute": _pool_mi_draws(mi_draw_results, mi_draw_seeds),
     }
     all_modes["leakage_sim"]["valid_for_reporting"] = False
     all_modes["marginalise"]["valid_for_reporting"] = True
     all_modes["conditional_soft_impute"]["valid_for_reporting"] = True
+    all_modes["conditional_soft_impute_equalized_fnr"]["valid_for_reporting"] = True
     all_modes["conditional_multiple_impute"]["valid_for_reporting"] = True
     all_modes["conditional_soft_impute"]["imputer_covariates"] = imputer_covariates
+    all_modes["conditional_soft_impute_equalized_fnr"]["imputer_covariates"] = imputer_covariates
     all_modes["conditional_multiple_impute"]["imputer_covariates"] = imputer_covariates
 
     primary = all_modes[primary_mode]
@@ -428,4 +593,3 @@ def evaluate_ood_mustafa(bn, mustafa_path=MUSTAFA_PATH, threshold=0.40, n_pos=60
         "fn": fn,
         "note": "Glucose excluded (near-tautological in Mustafa: all diabetics have glucose>=126). VE marginalises Glucose and FamilyHx.",
     }
-

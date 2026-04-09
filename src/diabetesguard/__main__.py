@@ -14,8 +14,14 @@ def main():
     )
     parser.add_argument(
         "--fairness-mode",
-        default="conditional_soft_impute",
-        choices=["leakage_sim", "marginalise", "conditional_soft_impute", "conditional_multiple_impute"],
+        default="conditional_soft_impute_equalized_fnr",
+        choices=[
+            "leakage_sim",
+            "marginalise",
+            "conditional_soft_impute",
+            "conditional_soft_impute_equalized_fnr",
+            "conditional_multiple_impute",
+        ],
         help="Fairness evaluation mode for BRFSS analysis.",
     )
     parser.add_argument(
@@ -53,4 +59,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

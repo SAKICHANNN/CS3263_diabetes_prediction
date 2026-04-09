@@ -53,6 +53,17 @@ Run with multiple-imputation fairness mode:
 .\.venv\Scripts\python.exe -m src.diabetesguard --fairness-mode conditional_multiple_impute --mi-draws 30 --mi-seed 4242
 ```
 
+Run with group-threshold equalized-FNR fairness mode:
+
+```powershell
+.\.venv\Scripts\python.exe -m src.diabetesguard --fairness-mode conditional_soft_impute_equalized_fnr
+```
+
+The CLI default fairness mode on this experimental branch is `conditional_soft_impute_equalized_fnr`.
+This mode keeps the same non-leaky soft-imputation risk scores, then searches subgroup-specific
+decision thresholds that satisfy the report fairness target (`FNR disparity <= 15%`) while
+prioritising balanced accuracy and lower max-group FPR.
+
 Train BRFSS non-leaky imputers only:
 
 ```powershell
@@ -85,4 +96,3 @@ Compare previous round vs current round:
 - Refactor date: `2026-04-08`
 - Main change: split monolithic script into `src/diabetesguard/` modules.
 - Compatibility: business logic and default I/O paths preserved during refactor.
-

@@ -72,6 +72,16 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute", mi_
         print(f"\n  Max FNR disparity: {fairness['fnr_disparity']:.1%}")
         print(f"  Fairness (<=15% disparity): {'PASS' if fairness['fair'] else 'FAIL'}")
         print(f"  Fairness mode: {fairness.get('fairness_mode', fairness_mode)}")
+        if "overall" in fairness:
+            print(
+                "  Fairness overall: "
+                f"Acc={fairness['overall']['accuracy']:.1%}  "
+                f"Sens={fairness['overall']['sensitivity']:.1%}  "
+                f"Spec={fairness['overall']['specificity']:.1%}  "
+                f"BalAcc={fairness['overall']['balanced_accuracy']:.1%}"
+            )
+        if "thresholds" in fairness:
+            print(f"  Group thresholds: {fairness['thresholds']}")
         if "mi_summary" in fairness:
             dsum = fairness["mi_summary"]["fnr_disparity"]
             print(f"  MI disparity interval (2.5%-97.5%): {dsum['q025']:.1%} - {dsum['q975']:.1%}")
@@ -159,4 +169,3 @@ def write_results(export, output_path=RESULTS_PATH):
     os.makedirs(OUTPUTS_DIR, exist_ok=True)
     with open(output_path, "w", encoding="utf-8") as f:
         json.dump(export, f, indent=2)
-
