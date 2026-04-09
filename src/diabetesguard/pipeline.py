@@ -3,7 +3,16 @@ import os
 
 from .bn import BayesianNetwork
 from .coordinator import coordinator_agent
-from .evaluation import SYNTHETIC_CASES, ablation_study, evaluate_bn, evaluate_ood_mustafa, fairness_analysis
+from .evaluation import (
+    PIMA_HOLDOUT_CASES,
+    PIMA_HOLDOUT_INFO,
+    PRIMARY_EVAL_CASES,
+    PRIMARY_EVAL_INFO,
+    ablation_study,
+    evaluate_bn,
+    evaluate_ood_mustafa,
+    fairness_analysis,
+)
 from .mdp import ACTION_NAMES, GAMMA, build_transitions_rewards, encode_state, extract_plan, value_iteration
 from .paths import MUSTAFA_PATH, OUTPUTS_DIR, RESULTS_PATH
 
@@ -51,12 +60,20 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute", mi_
 
     if verbose:
         print("\n" + "-" * 65)
-        print("[Evaluation] BN Performance on Synthetic Test Cases")
+        print("[Evaluation] BN Performance on Primary Validation Set")
         print("-" * 65)
     bn = BayesianNetwork()
-    metrics = evaluate_bn(bn, SYNTHETIC_CASES)
+    metrics = evaluate_bn(bn, PRIMARY_EVAL_CASES)
+    metrics["evaluation_info"] = PRIMARY_EVAL_INFO
+    internal_metrics = evaluate_bn(bn, PIMA_HOLDOUT_CASES)
+    internal_metrics["evaluation_info"] = PIMA_HOLDOUT_INFO
 
     if verbose:
+        print(f"  Dataset: {PRIMARY_EVAL_INFO['dataset']}")
+        print(f"  Role:    {PRIMARY_EVAL_INFO['evaluation_role']}")
+        print(f"  Indep.:  {'Yes' if PRIMARY_EVAL_INFO['independent'] else 'No'}")
+        if "note" in PRIMARY_EVAL_INFO:
+            print(f"  Note:    {PRIMARY_EVAL_INFO['note']}")
         cm = metrics["confusion_matrix"]
         print(f"\n  Confusion Matrix (threshold=0.40):")
         print("                 Pred=No   Pred=Yes")
@@ -78,14 +95,21 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute", mi_
 
     if verbose:
         print("\n" + "-" * 65)
-        print("[Ablation] Structured BN vs Naive Bayes")
+        print("[Ablation] Structured BN vs Naive Bayes (Primary Validation Set)")
         print("-" * 65)
-    nb = ablation_study(SYNTHETIC_CASES)
+    nb = ablation_study(PRIMARY_EVAL_CASES)
     if verbose:
         print("  Metric         Naive Bayes    Structured BN  Delta")
         print(f"  Accuracy       {nb['accuracy']:.1%}          {metrics['accuracy']:.1%}          +{(metrics['accuracy']-nb['accuracy']):.1%}")
         print(f"  Sensitivity    {nb['sensitivity']:.1%}          {metrics['sensitivity']:.1%}          +{(metrics['sensitivity']-nb['sensitivity']):.1%}")
         print(f"  Specificity    {nb['specificity']:.1%}          {metrics['specificity']:.1%}          +{(metrics['specificity']-nb['specificity']):.1%}")
+        print("\n  Internal sanity-check set:")
+        print(f"  Dataset: {PIMA_HOLDOUT_INFO['dataset']}")
+        print(f"  Role:    {PIMA_HOLDOUT_INFO['evaluation_role']}")
+        print(f"  Indep.:  {'Yes' if PIMA_HOLDOUT_INFO['independent'] else 'No'}")
+        print(f"  Accuracy:    {internal_metrics['accuracy']:.1%}")
+        print(f"  Sensitivity: {internal_metrics['sensitivity']:.1%}")
+        print(f"  Specificity: {internal_metrics['specificity']:.1%}")
 
     if verbose:
         print("\n" + "-" * 65)
@@ -159,9 +183,17 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute", mi_
         print("\n" + "-" * 65)
         print("[OOD Validation] Mustafa Dataset (BMI+Age+BP only, Glucose marginalised)")
         print("-" * 65)
-    ood = evaluate_ood_mustafa(bn, MUSTAFA_PATH)
+    if PRIMARY_EVAL_INFO["dataset"] == "Mustafa_iammustafatz":
+        ood = {
+            "skipped": True,
+            "reason": "Mustafa external dataset is already being used as the primary validation set.",
+        }
+    else:
+        ood = evaluate_ood_mustafa(bn, MUSTAFA_PATH)
     if verbose:
-        if "error" not in ood:
+        if ood.get("skipped"):
+            print(f"  Skipped: {ood['reason']}")
+        elif "error" not in ood:
             print(f"  AUC:         {ood['auc']:.3f}")
             print(f"  Accuracy:    {ood['accuracy']:.1%}")
             print(f"  Sensitivity: {ood['sensitivity']:.1%}")
@@ -172,6 +204,7 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute", mi_
 
     export = {
         "metrics": metrics,
+        "internal_holdout_metrics": internal_metrics,
         "ablation": nb,
         "fairness": fairness,
         "mdp_iterations": iters,

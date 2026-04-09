@@ -9,29 +9,35 @@ from .imputation import ensure_imputers_ready
 from .paths import BRFSS_PATH, MUSTAFA_PATH, PIMA_PATH
 
 
-def _load_pima_test_cases():
+def _fallback_demo_cases():
+    return [
+        ("Low-risk young female", 88, 22.5, 24, 70, False, 0),
+        ("Borderline glucose", 112, 27.0, 35, 78, False, 0),
+        ("Overweight + family hx", 118, 31.0, 38, 82, True, 1),
+        ("High glucose", 138, 28.5, 42, 75, False, 1),
+        ("Obese + older", 105, 36.0, 55, 88, False, 1),
+        ("Critical: all elevated", 155, 38.5, 60, 92, True, 1),
+        ("Partial data: no BP", 130, 33.0, 45, None, True, 1),
+        ("Partial data: no BMI", 142, None, 50, 85, True, 1),
+        ("Young + family history", 95, 24.0, 28, 72, True, 0),
+        ("Senior, low glucose", 98, 29.0, 65, 80, False, 0),
+    ]
+
+
+def _load_pima_holdout_cases():
     if not os.path.exists(PIMA_PATH):
-        return [
-            ("Low-risk young female", 88, 22.5, 24, 70, False, 0),
-            ("Borderline glucose", 112, 27.0, 35, 78, False, 0),
-            ("Overweight + family hx", 118, 31.0, 38, 82, True, 1),
-            ("High glucose", 138, 28.5, 42, 75, False, 1),
-            ("Obese + older", 105, 36.0, 55, 88, False, 1),
-            ("Critical: all elevated", 155, 38.5, 60, 92, True, 1),
-            ("Partial data: no BP", 130, 33.0, 45, None, True, 1),
-            ("Partial data: no BMI", 142, None, 50, 85, True, 1),
-            ("Young + family history", 95, 24.0, 28, 72, True, 0),
-            ("Senior, low glucose", 98, 29.0, 65, 80, False, 0),
-        ]
+        return _fallback_demo_cases(), {"dataset": "fallback_demo", "evaluation_role": "fallback_demo", "independent": False}
     df = pd.read_csv(PIMA_PATH)
     df = df[(df.Glucose > 0) & (df.BMI > 0) & (df.BloodPressure > 0)].copy()
-    np.random.seed(2025)
-    pos = df[df.Outcome == 1].sample(60, random_state=2025)
-    neg = df[df.Outcome == 0].sample(60, random_state=2025)
-    test = pd.concat([pos, neg]).reset_index(drop=True)
+    rng_seed = 2025
+    pos_pool = df[df.Outcome == 1].sample(frac=1.0, random_state=rng_seed).reset_index(drop=True)
+    neg_pool = df[df.Outcome == 0].sample(frac=1.0, random_state=rng_seed + 1).reset_index(drop=True)
+    pos_holdout = pos_pool.tail(min(60, len(pos_pool))).reset_index(drop=True)
+    neg_holdout = neg_pool.tail(min(60, len(neg_pool))).reset_index(drop=True)
+    test = pd.concat([pos_holdout, neg_holdout]).reset_index(drop=True)
     cases = []
     for i, row in test.iterrows():
-        name = f"Pima#{i:03d}_{'D' if row.Outcome == 1 else 'N'}"
+        name = f"PimaHoldout#{i:03d}_{'D' if row.Outcome == 1 else 'N'}"
         cases.append(
             (
                 name,
@@ -43,11 +49,61 @@ def _load_pima_test_cases():
                 int(row.Outcome),
             )
         )
-    return cases
+    return cases, {
+        "dataset": "Pima_Indians_Diabetes",
+        "evaluation_role": "internal_holdout",
+        "independent": False,
+        "note": "Internal holdout from the same source used for CPT calibration; useful for sanity checks but not an independent generalisation estimate.",
+    }
 
 
-PIMA_TEST_CASES = _load_pima_test_cases()
-SYNTHETIC_CASES = PIMA_TEST_CASES
+def _load_mustafa_external_cases(n_pos=60, n_neg=60, seed=99):
+    if not os.path.exists(MUSTAFA_PATH):
+        return None, None
+    df = pd.read_csv(MUSTAFA_PATH)
+    df = df[df.gender != "Other"].copy()
+    pos = df[df.diabetes == 1].sample(n_pos, random_state=seed)
+    neg = df[df.diabetes == 0].sample(n_neg, random_state=seed)
+    test = pd.concat([pos, neg]).reset_index(drop=True)
+    cases = []
+    for i, row in test.iterrows():
+        bp_val = 85 if row.hypertension == 1 else 68
+        cases.append(
+            (
+                f"Mustafa#{i:03d}_{'D' if row.diabetes == 1 else 'N'}",
+                None,
+                float(row.bmi),
+                float(row.age),
+                float(bp_val),
+                None,
+                int(row.diabetes),
+            )
+        )
+    return cases, {
+        "dataset": "Mustafa_iammustafatz",
+        "evaluation_role": "external_validation",
+        "independent": True,
+        "features_used": ["BMI", "Age", "BloodPressure(hypertension proxy)"],
+        "features_missing": ["Glucose", "FamilyHx"],
+        "note": "Primary evaluation uses the external Mustafa dataset to avoid reporting main performance on the same source used for Pima-based calibration.",
+    }
+
+
+def _select_primary_evaluation_cases():
+    external_cases, external_meta = _load_mustafa_external_cases()
+    if external_cases is not None:
+        return external_cases, external_meta
+    holdout_cases, holdout_meta = _load_pima_holdout_cases()
+    return holdout_cases, {
+        **holdout_meta,
+        "evaluation_role": "fallback_internal_holdout",
+        "note": "Mustafa external dataset unavailable; falling back to a non-independent Pima holdout.",
+    }
+
+
+PIMA_HOLDOUT_CASES, PIMA_HOLDOUT_INFO = _load_pima_holdout_cases()
+PRIMARY_EVAL_CASES, PRIMARY_EVAL_INFO = _select_primary_evaluation_cases()
+SYNTHETIC_CASES = _fallback_demo_cases()
 
 
 def evaluate_bn(bn, cases, threshold=0.40):
