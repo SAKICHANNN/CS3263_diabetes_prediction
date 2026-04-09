@@ -8,7 +8,7 @@ from .mdp import ACTION_NAMES, GAMMA, build_transitions_rewards, encode_state, e
 from .paths import MUSTAFA_PATH, OUTPUTS_DIR, RESULTS_PATH
 
 
-def run_full_pipeline(verbose=True):
+def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute", mi_draws=30, mi_seed=4242):
     if verbose:
         print("=" * 65)
         print("  DiabetesGuard - CS3263 Project: Full System Run")
@@ -65,12 +65,16 @@ def run_full_pipeline(verbose=True):
         print("\n" + "-" * 65)
         print("[Responsible AI] Fairness - FNR across subgroups")
         print("-" * 65)
-    fairness = fairness_analysis(bn)
+    fairness = fairness_analysis(bn, primary_mode=fairness_mode, mi_draws=mi_draws, mi_seed=mi_seed)
     if verbose:
         for group, vals in fairness["groups"].items():
             print(f"  {group:<20}  FNR={vals['fnr']:.1%}  FPR={vals['fpr']:.1%}")
         print(f"\n  Max FNR disparity: {fairness['fnr_disparity']:.1%}")
         print(f"  Fairness (<=15% disparity): {'PASS' if fairness['fair'] else 'FAIL'}")
+        print(f"  Fairness mode: {fairness.get('fairness_mode', fairness_mode)}")
+        if "mi_summary" in fairness:
+            dsum = fairness["mi_summary"]["fnr_disparity"]
+            print(f"  MI disparity interval (2.5%-97.5%): {dsum['q025']:.1%} - {dsum['q975']:.1%}")
 
     if verbose:
         print("\n" + "-" * 65)

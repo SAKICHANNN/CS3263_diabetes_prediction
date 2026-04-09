@@ -43,10 +43,30 @@ Run:
 .\.venv\Scripts\python.exe -m src.diabetesguard
 ```
 
+Run with multiple-imputation fairness mode:
+
+```powershell
+.\.venv\Scripts\python.exe -m src.diabetesguard --fairness-mode conditional_multiple_impute --mi-draws 30 --mi-seed 4242
+```
+
 Train BRFSS non-leaky imputers only:
 
 ```powershell
 .\.venv\Scripts\python.exe -m src.diabetesguard --train-imputers
+```
+
+## Output Comparison Workflow
+
+Compare two pipeline outputs with a stable full-field diff:
+
+```powershell
+.\.venv\Scripts\python.exe tools\compare_results_json.py --baseline outputs\results_baseline_before_conditional_imputation.json --current outputs\results.json --out outputs\results_diff_baseline_vs_current.json
+```
+
+Compare previous round vs current round:
+
+```powershell
+.\.venv\Scripts\python.exe tools\compare_results_json.py --baseline outputs\results_refactor_conditional_imputation.json --current outputs\results.json --out outputs\results_diff_prev_vs_current.json
 ```
 
 ## Refactor Notes

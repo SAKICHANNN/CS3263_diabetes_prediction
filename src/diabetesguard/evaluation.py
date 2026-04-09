@@ -163,9 +163,23 @@ def _infer_with_soft_imputation(bn, base_evidence, glucose_probs, fhx_probs):
     return float(p_yes)
 
 
-def fairness_analysis(bn, primary_mode="conditional_soft_impute"):
-    rng = np.random.default_rng(42)
-    valid_modes = {"leakage_sim", "marginalise", "conditional_soft_impute"}
+def _summary_stats(values):
+    arr = np.array(values, dtype=float)
+    if arr.size == 0:
+        return {"mean": 0.0, "std": 0.0, "q025": 0.0, "q975": 0.0, "min": 0.0, "max": 0.0}
+    ddof = 1 if arr.size > 1 else 0
+    return {
+        "mean": round(float(np.mean(arr)), 4),
+        "std": round(float(np.std(arr, ddof=ddof)), 4),
+        "q025": round(float(np.quantile(arr, 0.025)), 4),
+        "q975": round(float(np.quantile(arr, 0.975)), 4),
+        "min": round(float(np.min(arr)), 4),
+        "max": round(float(np.max(arr)), 4),
+    }
+
+
+def fairness_analysis(bn, primary_mode="conditional_soft_impute", mi_draws=30, mi_seed=4242):
+    valid_modes = {"leakage_sim", "marginalise", "conditional_soft_impute", "conditional_multiple_impute"}
     if primary_mode not in valid_modes:
         raise ValueError(f"Unknown fairness mode: {primary_mode}")
 
@@ -203,14 +217,22 @@ def fairness_analysis(bn, primary_mode="conditional_soft_impute"):
     brfss["age_group"] = pd.cut(brfss.Age, bins=[0, 4, 9, 13], labels=["Young", "Middle", "Senior"])
     glucose_imputer, fhx_prior = ensure_imputers_ready()
 
-    def _eval_subgroup(age_val, sex_val, mode, n_pos=25, n_neg=25, seed=42):
+    def _sample_subgroup(age_val, sex_val, n_pos=25, n_neg=25, seed=42):
         mask = brfss.age_group == age_val
         if sex_val is not None:
             mask = mask & (brfss.Sex == sex_val)
         sub = brfss[mask].dropna()
         pos = sub[sub.label == 1].sample(n_pos, random_state=seed)
         neg = sub[sub.label == 0].sample(n_neg, random_state=seed)
-        grp = pd.concat([pos, neg])
+        return pd.concat([pos, neg])
+
+    subgroup_data = {
+        "Young_Female": _sample_subgroup("Young", 0, 25, 25, 42),
+        "Middle_Male": _sample_subgroup("Middle", 1, 25, 25, 43),
+        "Senior_Mixed": _sample_subgroup("Senior", None, 25, 25, 44),
+    }
+
+    def _eval_subgroup(grp, mode, leakage_rng=None, draw_rng=None):
         tp = tn = fp = fn = 0
         for _, row in grp.iterrows():
             age_num = _AGE_MIDPOINT.get(int(row.Age), 50)
@@ -224,8 +246,8 @@ def fairness_analysis(bn, primary_mode="conditional_soft_impute"):
             }
 
             if mode == "leakage_sim":
-                g_idx = int(_sim_glucose_idx(row.label, rng))
-                fh_idx = int(_sim_fhx_idx(row.label, rng))
+                g_idx = int(_sim_glucose_idx(row.label, leakage_rng))
+                fh_idx = int(_sim_fhx_idx(row.label, leakage_rng))
                 ev = {
                     **base_ev,
                     "Glucose": g_idx,
@@ -234,10 +256,17 @@ def fairness_analysis(bn, primary_mode="conditional_soft_impute"):
                 p = bn.infer(ev, compute_drivers=False)["p_yes"]
             elif mode == "marginalise":
                 p = bn.infer(base_ev, compute_drivers=False)["p_yes"]
-            else:
+            elif mode == "conditional_soft_impute":
                 glucose_probs = glucose_imputer.predict_proba(bmi=bmi_val, age=age_num, bp_diastolic=bp_val)
                 fhx_probs = fhx_prior.predict_proba(bmi=bmi_val, age=age_num, bp_diastolic=bp_val, sex=sex_val_row)
                 p = _infer_with_soft_imputation(bn, base_ev, glucose_probs, fhx_probs)
+            else:
+                glucose_probs = glucose_imputer.predict_proba(bmi=bmi_val, age=age_num, bp_diastolic=bp_val)
+                fhx_probs = fhx_prior.predict_proba(bmi=bmi_val, age=age_num, bp_diastolic=bp_val, sex=sex_val_row)
+                g_idx = int(draw_rng.choice([0, 1, 2], p=glucose_probs))
+                fh_idx = int(draw_rng.choice([0, 1], p=fhx_probs))
+                ev = {**base_ev, "Glucose": g_idx, "FamilyHx": fh_idx}
+                p = bn.infer(ev, compute_drivers=False)["p_yes"]
 
             pred = 1 if p >= 0.40 else 0
             true = int(row.label)
@@ -249,14 +278,12 @@ def fairness_analysis(bn, primary_mode="conditional_soft_impute"):
                 fp += 1
             else:
                 fn += 1
-        return {"tp": tp, "tn": tn, "fp": fp, "fn": fn, "fnr": round(fn / max(tp + fn, 1), 4), "fpr": round(fp / max(tn + fp, 1), 4), "n": n_pos + n_neg}
+        return {"tp": tp, "tn": tn, "fp": fp, "fn": fn, "fnr": round(fn / max(tp + fn, 1), 4), "fpr": round(fp / max(tn + fp, 1), 4), "n": int(len(grp))}
 
-    def _eval_mode(mode):
-        mode_results = {
-            "Young_Female": _eval_subgroup("Young", 0, mode, 25, 25, 42),
-            "Middle_Male": _eval_subgroup("Middle", 1, mode, 25, 25, 43),
-            "Senior_Mixed": _eval_subgroup("Senior", None, mode, 25, 25, 44),
-        }
+    def _eval_mode(mode, leakage_rng=None, draw_rng=None):
+        mode_results = {}
+        for group_name, grp in subgroup_data.items():
+            mode_results[group_name] = _eval_subgroup(grp, mode, leakage_rng=leakage_rng, draw_rng=draw_rng)
         max_fnr = max(v["fnr"] for v in mode_results.values())
         min_fnr = min(v["fnr"] for v in mode_results.values())
         disparity = round(max_fnr - min_fnr, 4)
@@ -267,14 +294,76 @@ def fairness_analysis(bn, primary_mode="conditional_soft_impute"):
             "source": "BRFSS_2015",
         }
 
+    def _pool_mi_draws(draw_mode_results, draw_seeds):
+        group_names = list(draw_mode_results[0]["groups"].keys())
+        pooled_groups = {}
+        group_intervals = {}
+        for group in group_names:
+            tp_vals = [d["groups"][group]["tp"] for d in draw_mode_results]
+            tn_vals = [d["groups"][group]["tn"] for d in draw_mode_results]
+            fp_vals = [d["groups"][group]["fp"] for d in draw_mode_results]
+            fn_vals = [d["groups"][group]["fn"] for d in draw_mode_results]
+            fnr_vals = [d["groups"][group]["fnr"] for d in draw_mode_results]
+            fpr_vals = [d["groups"][group]["fpr"] for d in draw_mode_results]
+            n_vals = [d["groups"][group]["n"] for d in draw_mode_results]
+
+            pooled_groups[group] = {
+                "tp": round(float(np.mean(tp_vals)), 3),
+                "tn": round(float(np.mean(tn_vals)), 3),
+                "fp": round(float(np.mean(fp_vals)), 3),
+                "fn": round(float(np.mean(fn_vals)), 3),
+                "fnr": round(float(np.mean(fnr_vals)), 4),
+                "fpr": round(float(np.mean(fpr_vals)), 4),
+                "n": int(round(float(np.mean(n_vals)))),
+            }
+            group_intervals[group] = {"fnr": _summary_stats(fnr_vals), "fpr": _summary_stats(fpr_vals)}
+
+        disparity_vals = [d["fnr_disparity"] for d in draw_mode_results]
+        disparity_summary = _summary_stats(disparity_vals)
+        pooled = {
+            "groups": pooled_groups,
+            "fnr_disparity": disparity_summary["mean"],
+            "fair": disparity_summary["mean"] <= 0.15,
+            "source": "BRFSS_2015",
+            "mi_config": {
+                "m_draws": int(len(draw_mode_results)),
+                "base_seed": int(mi_seed),
+                "seed_strategy": "base_seed_plus_draw_index",
+            },
+            "mi_summary": {
+                "fnr_disparity": disparity_summary,
+                "groups": group_intervals,
+            },
+            "mi_intervals": {
+                "fnr_disparity": disparity_summary,
+                "groups": group_intervals,
+            },
+            "mi_draws_meta": {
+                "draw_count": int(len(draw_mode_results)),
+                "draw_seeds": [int(s) for s in draw_seeds],
+            },
+        }
+        return pooled
+
+    mi_draws = max(int(mi_draws), 1)
+    mi_draw_results = []
+    mi_draw_seeds = []
+    for draw_idx in range(mi_draws):
+        draw_seed = int(mi_seed) + draw_idx
+        draw_rng = np.random.default_rng(draw_seed)
+        mi_draw_results.append(_eval_mode("conditional_multiple_impute", draw_rng=draw_rng))
+        mi_draw_seeds.append(draw_seed)
+
     all_modes = {
-        "leakage_sim": _eval_mode("leakage_sim"),
+        "leakage_sim": _eval_mode("leakage_sim", leakage_rng=np.random.default_rng(42)),
         "marginalise": _eval_mode("marginalise"),
         "conditional_soft_impute": _eval_mode("conditional_soft_impute"),
+        "conditional_multiple_impute": _pool_mi_draws(mi_draw_results, mi_draw_seeds),
     }
     all_modes["leakage_sim"]["valid_for_reporting"] = False
     all_modes["marginalise"]["valid_for_reporting"] = True
     all_modes["conditional_soft_impute"]["valid_for_reporting"] = True
+    all_modes["conditional_multiple_impute"]["valid_for_reporting"] = True
 
     primary = all_modes[primary_mode]
     return {

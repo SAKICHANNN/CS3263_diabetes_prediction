@@ -216,6 +216,35 @@ The fairness pipeline now uses non-leaky observed-covariate-conditioned imputati
 
 ---
 
+## K. Multiple Imputation and Pooled Fairness Reporting
+
+The fairness pipeline now supports a multiple-imputation mode (`conditional_multiple_impute`)
+in addition to deterministic soft integration. For each BRFSS subgroup sample, the system:
+
+1. Computes `q(Glucose | observed)` and `q(FamilyHx | observed)` from the non-leaky imputers.
+2. Draws one plausible `(Glucose bucket, FamilyHx bucket)` per case for each draw.
+3. Repeats this process for `M` draws with reproducible RNG seeds.
+4. Pools subgroup fairness metrics across draws.
+
+This design avoids over-confidence from single hard imputation and explicitly propagates
+missing-data uncertainty into fairness outcomes.
+
+| ID  | Component | Value / Method | Rationale |
+|-----|-----------|----------------|-----------|
+| K1  | MI draw count | Configurable (`M`, default 30) | Balances runtime and stability of fairness estimates. |
+| K2  | Seed policy | `base_seed + draw_index` | Reproducible and transparent draw-level randomness. |
+| K3  | Pooled subgroup metrics | Mean `fnr`/`fpr` per group | Keeps existing top-level fairness schema compatible. |
+| K4  | Uncertainty reporting | `std`, `q025`, `q975`, `min`, `max` | Provides variance-aware fairness interpretation instead of a single point estimate only. |
+| K5  | Fairness decision rule | `mean(fnr_disparity) <= 0.15` | Maintains existing policy threshold while exposing interval spread for context. |
+
+Recommended reporting language:
+
+- Use pooled means as primary comparators across methods.
+- Always include interval ranges for subgroup FNR/FPR and overall FNR disparity.
+- Keep label-conditioned leakage mode as invalid-for-reporting diagnostic only.
+
+---
+
 ## References
 
 | #  | Citation |

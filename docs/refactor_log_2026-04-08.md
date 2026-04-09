@@ -51,3 +51,16 @@ Behavior consistency was validated by running both entrypoints and comparing out
 - In future iterations, convert top-level `diabetesguard.py` into a thin wrapper that delegates directly to `src/diabetesguard` to avoid dual-maintenance drift.
 - Add lightweight tests for key invariants (metrics schema, MDP iteration count stability, fairness output keys).
 
+## Output Regression Workflow (MI Extension)
+
+For post-refactor fairness iterations (including multiple-imputation fairness), use the
+JSON comparator utility to generate reproducible full-field deltas:
+
+1. Baseline vs current round:
+   - `python tools/compare_results_json.py --baseline outputs/results_baseline_before_conditional_imputation.json --current outputs/results.json --out outputs/results_diff_baseline_vs_current.json`
+2. Previous round vs current round:
+   - `python tools/compare_results_json.py --baseline outputs/results_refactor_conditional_imputation.json --current outputs/results.json --out outputs/results_diff_prev_vs_current.json`
+
+Both reports are expected artifacts for each fairness-method iteration and should be archived
+with experiment notes.
+

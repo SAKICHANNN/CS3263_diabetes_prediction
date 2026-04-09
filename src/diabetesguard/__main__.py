@@ -12,6 +12,24 @@ def main():
         action="store_true",
         help="Train and persist non-leaky BRFSS imputation artifacts.",
     )
+    parser.add_argument(
+        "--fairness-mode",
+        default="conditional_soft_impute",
+        choices=["leakage_sim", "marginalise", "conditional_soft_impute", "conditional_multiple_impute"],
+        help="Fairness evaluation mode for BRFSS analysis.",
+    )
+    parser.add_argument(
+        "--mi-draws",
+        type=int,
+        default=30,
+        help="Number of multiple-imputation draws for conditional_multiple_impute mode.",
+    )
+    parser.add_argument(
+        "--mi-seed",
+        type=int,
+        default=4242,
+        help="Base random seed for multiple-imputation draws.",
+    )
     args = parser.parse_args()
 
     if args.train_imputers:
@@ -20,7 +38,12 @@ def main():
         print(f"[OK] FamilyHx prior saved: {FHX_IMPUTER_PATH}")
         return
 
-    export = run_full_pipeline(verbose=True)
+    export = run_full_pipeline(
+        verbose=True,
+        fairness_mode=args.fairness_mode,
+        mi_draws=args.mi_draws,
+        mi_seed=args.mi_seed,
+    )
     write_results(export, RESULTS_PATH)
     print("\n\n[OK] results.json saved.")
     print("[OK] DiabetesGuard full pipeline complete.")
