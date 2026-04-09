@@ -210,11 +210,11 @@ The fairness pipeline now uses non-leaky observed-covariate-conditioned imputati
 
 | ID  | Component | Method | Output | Justification | Citation |
 |-----|-----------|--------|--------|---------------|----------|
-| J1  | Glucose imputer | Multinomial logistic regression trained on Pima (`BMI`, `Age`, `BloodPressure`) | `P(Glucose bucket = Low/Normal/High \| observed)` | Keeps information about glucose risk without using BRFSS labels; maps directly to BN glucose states. | Pima dataset empirical |
-| J2  | FamilyHx proxy imputer | Group-conditional prior over `(BMI bucket, Age bucket, BP bucket)` using Pima DPF proxy (`DiabetesPedigreeFunction >= 0.5`) | `P(FamilyHx = No/Yes \| observed)` | BRFSS has no family history field; this is an explicit proxy estimator, not true family history recovery. | Pima dataset empirical |
+| J1  | Glucose imputer | Multinomial logistic regression trained on Pima (`BMI`, `Age`, `HighBP-proxy`) | `P(Glucose bucket = Low/Normal/High \| observed)` | Keeps information about glucose risk without using BRFSS labels; maps directly to BN glucose states. | Pima dataset empirical |
+| J2  | FamilyHx proxy estimator | Logistic regression on Pima DPF proxy (`DiabetesPedigreeFunction >= 0.5`) with covariates (`BMI`, `Age`, `HighBP-proxy`) | `P(FamilyHxProxy = No/Yes \| observed)` | BRFSS has no family history field; this is an explicit hereditary-risk proxy estimator, not true family history recovery. | Pima dataset empirical |
 | J3  | Soft integration with BN | Weighted sum over all `Glucose x FamilyHx` states | `P(T2DM \| observed)` | More stable than hard single imputation and consistent with probabilistic inference. | **None** — probabilistic modeling principle |
-| J4  | BP proxy (BRFSS `HighBP = 1`) | Deterministic mapping | Diastolic = **85 mmHg** | BRFSS is binary for hypertension; 85 mmHg maps to Elevated bucket (80–89). | Muntner et al. 2020 [8] |
-| J5  | BP proxy (BRFSS `HighBP = 0`) | Deterministic mapping | Diastolic = **68 mmHg** | Clinically plausible normal diastolic value, maps to Normal bucket (<80). | **None** — clinically plausible normal value |
+| J4  | BP feature for imputer | Binary feature from BRFSS `HighBP` | `HighBP \u2208 {0,1}` | Avoids rigid single-point continuous proxy inputs for imputer models while preserving observed BRFSS information directly. | CDC BRFSS 2015 [3] |
+| J5  | BP mapping for BN evidence | Deterministic mapping | `HighBP=1 -> 85`, `HighBP=0 -> 68` | Retained for BN bucket compatibility (unchanged BN discretisation behavior). | Muntner et al. 2020 [8] |
 
 ---
 
@@ -238,6 +238,7 @@ missing-data uncertainty into fairness outcomes.
 | K3  | Pooled subgroup metrics | Mean `fnr`/`fpr` per group | Keeps existing top-level fairness schema compatible. |
 | K4  | Uncertainty reporting | `std`, `q025`, `q975`, `min`, `max` | Provides variance-aware fairness interpretation instead of a single point estimate only. |
 | K5  | Fairness decision rule | `mean(fnr_disparity) <= 0.15` | Maintains existing policy threshold while exposing interval spread for context. |
+| K6  | Probability quality evidence | Exported calibration metrics (`log loss`, Brier, reliability bins) | Supports probability-model credibility for soft/MI integration and report transparency. |
 
 Recommended reporting hierarchy:
 

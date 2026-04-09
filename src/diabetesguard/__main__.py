@@ -1,7 +1,7 @@
 import argparse
 
 from .imputation import train_and_save_imputation_artifacts
-from .paths import FHX_IMPUTER_PATH, GLUCOSE_IMPUTER_PATH, RESULTS_PATH
+from .paths import FHX_IMPUTER_PATH, FHX_MODEL_PATH, GLUCOSE_IMPUTER_PATH, IMPUTER_METRICS_PATH, RESULTS_PATH
 from .pipeline import run_full_pipeline, write_results
 
 
@@ -35,7 +35,9 @@ def main():
     if args.train_imputers:
         train_and_save_imputation_artifacts()
         print(f"[OK] Glucose imputer saved: {GLUCOSE_IMPUTER_PATH}")
-        print(f"[OK] FamilyHx prior saved: {FHX_IMPUTER_PATH}")
+        print(f"[OK] FamilyHx proxy model saved: {FHX_MODEL_PATH}")
+        print(f"[OK] FamilyHx prior fallback saved: {FHX_IMPUTER_PATH}")
+        print(f"[OK] Imputer calibration metrics saved: {IMPUTER_METRICS_PATH}")
         return
 
     export = run_full_pipeline(

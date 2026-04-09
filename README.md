@@ -13,13 +13,15 @@
 - `data/raw/`
   - Input datasets (`diabetes.csv`, `diabetes_012_health_indicators_BRFSS2015.csv`, `diabetes_prediction_dataset.csv`).
 - `outputs/`
-  - Generated artifacts (`results.json`, imputation artifacts, and comparison outputs).
+  - Generated artifacts (`results.json`, imputation artifacts, calibration metrics, and comparison outputs).
 - `docs/`
   - Project documentation and report assets.
   - `justification.md`: hardcoded value justification.
   - `refactor_log_2026-04-08.md`: refactor record and parity verification.
   - `report_language_pack_soft_primary.md`: ready-to-paste report wording for soft-primary framing.
   - `results_comparison_evidence.md`: concise evidence summary for output-diff based reporting.
+  - `imputer_calibration_evidence.md`: probability-quality evidence summary for imputer calibration.
+  - `fairness_delta_gap_closure.md`: focused fairness delta summary for the gap-closure round.
 - `requirements.txt`
   - Python dependencies.
 - `.venv/`
@@ -56,6 +58,13 @@ Train BRFSS non-leaky imputers only:
 ```powershell
 .\.venv\Scripts\python.exe -m src.diabetesguard --train-imputers
 ```
+
+This produces:
+
+- `outputs/imputer_glucose_logreg.json`
+- `outputs/imputer_fhx_logreg.json`
+- `outputs/imputer_fhx_prior.json` (fallback)
+- `outputs/imputer_calibration_metrics.json`
 
 ## Output Comparison Workflow
 

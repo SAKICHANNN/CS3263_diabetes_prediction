@@ -215,7 +215,12 @@ def fairness_analysis(bn, primary_mode="conditional_soft_impute", mi_draws=30, m
     brfss = brfss[brfss.Diabetes_012 != 1].copy()
     brfss["label"] = (brfss.Diabetes_012 == 2).astype(int)
     brfss["age_group"] = pd.cut(brfss.Age, bins=[0, 4, 9, 13], labels=["Young", "Middle", "Senior"])
-    glucose_imputer, fhx_prior = ensure_imputers_ready()
+    glucose_imputer, fhx_model, fhx_prior = ensure_imputers_ready()
+    fhx_estimator = fhx_model if fhx_model is not None else fhx_prior
+    imputer_covariates = {
+        "glucose": ["BMI", "Age", "HighBP"],
+        "family_hx_proxy": ["BMI", "Age", "HighBP"],
+    }
 
     def _sample_subgroup(age_val, sex_val, n_pos=25, n_neg=25, seed=42):
         mask = brfss.age_group == age_val
@@ -237,8 +242,8 @@ def fairness_analysis(bn, primary_mode="conditional_soft_impute", mi_draws=30, m
         for _, row in grp.iterrows():
             age_num = _AGE_MIDPOINT.get(int(row.Age), 50)
             bp_val = 85 if row.HighBP == 1 else 68
+            bp_high_flag = int(row.HighBP)
             bmi_val = float(row.BMI)
-            sex_val_row = int(row.Sex) if "Sex" in row else None
             base_ev = {
                 "BMI": 0 if bmi_val < 25 else (1 if bmi_val < 30 else 2),
                 "Age": 0 if age_num < 40 else (1 if age_num < 60 else 2),
@@ -257,12 +262,12 @@ def fairness_analysis(bn, primary_mode="conditional_soft_impute", mi_draws=30, m
             elif mode == "marginalise":
                 p = bn.infer(base_ev, compute_drivers=False)["p_yes"]
             elif mode == "conditional_soft_impute":
-                glucose_probs = glucose_imputer.predict_proba(bmi=bmi_val, age=age_num, bp_diastolic=bp_val)
-                fhx_probs = fhx_prior.predict_proba(bmi=bmi_val, age=age_num, bp_diastolic=bp_val, sex=sex_val_row)
+                glucose_probs = glucose_imputer.predict_proba(bmi=bmi_val, age=age_num, bp_high_flag=bp_high_flag)
+                fhx_probs = fhx_estimator.predict_proba(bmi=bmi_val, age=age_num, bp_high_flag=bp_high_flag)
                 p = _infer_with_soft_imputation(bn, base_ev, glucose_probs, fhx_probs)
             else:
-                glucose_probs = glucose_imputer.predict_proba(bmi=bmi_val, age=age_num, bp_diastolic=bp_val)
-                fhx_probs = fhx_prior.predict_proba(bmi=bmi_val, age=age_num, bp_diastolic=bp_val, sex=sex_val_row)
+                glucose_probs = glucose_imputer.predict_proba(bmi=bmi_val, age=age_num, bp_high_flag=bp_high_flag)
+                fhx_probs = fhx_estimator.predict_proba(bmi=bmi_val, age=age_num, bp_high_flag=bp_high_flag)
                 g_idx = int(draw_rng.choice([0, 1, 2], p=glucose_probs))
                 fh_idx = int(draw_rng.choice([0, 1], p=fhx_probs))
                 ev = {**base_ev, "Glucose": g_idx, "FamilyHx": fh_idx}
@@ -329,6 +334,8 @@ def fairness_analysis(bn, primary_mode="conditional_soft_impute", mi_draws=30, m
                 "m_draws": int(len(draw_mode_results)),
                 "base_seed": int(mi_seed),
                 "seed_strategy": "base_seed_plus_draw_index",
+                "imputer_covariates": imputer_covariates,
+                "fhx_estimator": "logistic_proxy_model" if fhx_model is not None else "fallback_prior",
             },
             "mi_summary": {
                 "fnr_disparity": disparity_summary,
@@ -364,11 +371,14 @@ def fairness_analysis(bn, primary_mode="conditional_soft_impute", mi_draws=30, m
     all_modes["marginalise"]["valid_for_reporting"] = True
     all_modes["conditional_soft_impute"]["valid_for_reporting"] = True
     all_modes["conditional_multiple_impute"]["valid_for_reporting"] = True
+    all_modes["conditional_soft_impute"]["imputer_covariates"] = imputer_covariates
+    all_modes["conditional_multiple_impute"]["imputer_covariates"] = imputer_covariates
 
     primary = all_modes[primary_mode]
     return {
         **primary,
         "fairness_mode": primary_mode,
+        "imputer_covariates": imputer_covariates,
         "mode_comparison": all_modes,
     }
 
