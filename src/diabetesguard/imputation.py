@@ -17,9 +17,10 @@ from .features import AGE_BUCKET_LABELS, BMI_BUCKET_LABELS, BRFSS_AGE_MIDPOINT, 
 from .paths import BRFSS_PATH, FHX_IMPUTER_PATH, FHX_MODEL_PATH, GLUCOSE_IMPUTER_PATH, IMPUTER_METRICS_PATH, OUTPUTS_DIR, PIMA_PATH
 
 
-ARTIFACT_METADATA_VERSION = "imputer_metrics_v4"
+ARTIFACT_METADATA_VERSION = "imputer_metrics_v5"
 IMPUTER_FEATURE_COLUMNS = ["BMI", "Age", "BPHigh"]
 TEMPERATURE_GRID = [round(float(val), 2) for val in np.linspace(0.6, 2.4, 19)]
+ENSEMBLE_SEEDS = [42, 43, 44]
 PROXY_UNCERTAINTY_SHRINK = 0.25
 MODEL_PRIOR_BLEND = 0.30
 CONDITIONAL_PRIOR_BLEND = 0.60
@@ -286,6 +287,84 @@ def _fit_binary_logistic(train_x, train_y):
     return scaler, model
 
 
+def _bootstrap_sample(x, y, seed):
+    rng = np.random.default_rng(seed)
+    indices = rng.integers(0, len(y), size=len(y))
+    return x[indices], y[indices]
+
+
+def _fit_multiclass_ensemble(train_x, train_y, seeds):
+    members = []
+    for seed in seeds:
+        boot_x, boot_y = _bootstrap_sample(train_x, train_y, seed)
+        scaler = StandardScaler()
+        x_scaled = scaler.fit_transform(boot_x)
+        model = LogisticRegression(max_iter=2000, solver="lbfgs", random_state=int(seed))
+        model.fit(x_scaled, boot_y)
+        members.append(
+            {
+                "seed": int(seed),
+                "classes": model.classes_.astype(int).tolist(),
+                "coef": model.coef_.tolist(),
+                "intercept": model.intercept_.tolist(),
+                "scaler_mean": scaler.mean_.tolist(),
+                "scaler_scale": scaler.scale_.tolist(),
+            }
+        )
+    return members
+
+
+def _fit_binary_ensemble(train_x, train_y, seeds):
+    members = []
+    for seed in seeds:
+        boot_x, boot_y = _bootstrap_sample(train_x, train_y, seed)
+        scaler = StandardScaler()
+        x_scaled = scaler.fit_transform(boot_x)
+        model = LogisticRegression(max_iter=2000, solver="lbfgs", random_state=int(seed))
+        model.fit(x_scaled, boot_y)
+        members.append(
+            {
+                "seed": int(seed),
+                "coef": _as_binary_coef(model).tolist(),
+                "intercept": _as_binary_intercept(model).tolist(),
+                "scaler_mean": scaler.mean_.tolist(),
+                "scaler_scale": scaler.scale_.tolist(),
+            }
+        )
+    return members
+
+
+def _multiclass_member_probs(member, x, temperature):
+    coef = np.asarray(member["coef"], dtype=float)
+    intercept = np.asarray(member["intercept"], dtype=float)
+    scaler_mean = np.asarray(member["scaler_mean"], dtype=float)
+    scaler_scale = np.asarray(member["scaler_scale"], dtype=float)
+    classes = np.asarray(member["classes"], dtype=int)
+    logits = (x - scaler_mean) / np.maximum(scaler_scale, 1e-6)
+    logits = logits @ coef.T + intercept
+    return _multiclass_probs_from_logits(logits, temperature, classes)
+
+
+def _binary_member_probs(member, x, temperature):
+    coef = np.asarray(member["coef"], dtype=float)
+    intercept = np.asarray(member["intercept"], dtype=float)
+    scaler_mean = np.asarray(member["scaler_mean"], dtype=float)
+    scaler_scale = np.asarray(member["scaler_scale"], dtype=float)
+    logits = (x - scaler_mean) / np.maximum(scaler_scale, 1e-6)
+    logits = (logits @ coef.T + intercept).ravel()
+    return _binary_probs_from_logits(logits, temperature)
+
+
+def _ensemble_multiclass_probs(members, x, temperature):
+    member_probs = [_multiclass_member_probs(member, x, temperature) for member in members]
+    return np.mean(member_probs, axis=0)
+
+
+def _ensemble_binary_probs(members, x, temperature):
+    member_probs = [_binary_member_probs(member, x, temperature) for member in members]
+    return np.mean(member_probs, axis=0)
+
+
 def _rename_imputation_frame(df):
     return df.rename(
         columns={
@@ -533,7 +612,18 @@ def _evaluate_fhx_prior_tables(prior_payload, holdout_df):
     }
 
 
-def _build_artifact_metadata(train_df, validation_df, holdout_df, calibration_method, temperature, target_name, feature_order, feature_profile):
+def _build_artifact_metadata(
+    train_df,
+    validation_df,
+    holdout_df,
+    calibration_method,
+    temperature,
+    target_name,
+    feature_order,
+    feature_profile,
+    ensemble_seeds,
+    temperature_selection_mode,
+):
     return {
         "artifact_metadata_version": ARTIFACT_METADATA_VERSION,
         "created_at_utc": _now_utc_iso(),
@@ -544,7 +634,10 @@ def _build_artifact_metadata(train_df, validation_df, holdout_df, calibration_me
         "target": target_name,
         "calibration_method": calibration_method,
         "selected_temperature": round(float(temperature), 6),
+        "temperature_selection_mode": str(temperature_selection_mode),
         "temperature_candidates": [float(val) for val in TEMPERATURE_GRID],
+        "ensemble_seeds": [int(seed) for seed in ensemble_seeds],
+        "ensemble_seed_count": int(len(ensemble_seeds)),
         "split_sizes": {
             "train": int(len(train_df)),
             "validation": int(len(validation_df)),
@@ -557,14 +650,11 @@ def _build_artifact_metadata(train_df, validation_df, holdout_df, calibration_me
 
 def _required_keys(kind):
     if kind == "glucose":
-        return {"artifact_metadata_version", "classes", "coef", "intercept", "scaler_mean", "scaler_scale", "temperature", "fallback_probs", "feature_profile", "artifact_metadata"}
+        return {"artifact_metadata_version", "classes", "ensemble_members", "temperature", "fallback_probs", "feature_profile", "artifact_metadata"}
     if kind == "fhx_model":
         return {
             "artifact_metadata_version",
-            "coef",
-            "intercept",
-            "scaler_mean",
-            "scaler_scale",
+            "ensemble_members",
             "temperature",
             "fallback",
             "feature_profile",
@@ -615,10 +705,7 @@ def _load_json_checked(path, kind):
 @dataclass
 class GlucoseImputer:
     classes: np.ndarray
-    coef: np.ndarray
-    intercept: np.ndarray
-    scaler_mean: np.ndarray
-    scaler_scale: np.ndarray
+    ensemble_members: list
     fallback_probs: np.ndarray
     feature_profile: dict
     temperature: float = 1.0
@@ -626,14 +713,7 @@ class GlucoseImputer:
     def predict_proba(self, bmi, age, bp_high_flag):
         bp_high = _validate_bp_high_flag(bp_high_flag)
         x = np.array([[float(bmi), float(age), float(bp_high)]], dtype=float)
-        x_scaled = (x - self.scaler_mean) / np.maximum(self.scaler_scale, 1e-6)
-        logits = (x_scaled @ self.coef.T + self.intercept) / max(float(self.temperature), 1e-6)
-        probs_raw = _softmax(logits[0])
-
-        probs = np.zeros(4, dtype=float)
-        for idx, cls in enumerate(self.classes.astype(int)):
-            probs[cls] = probs_raw[idx]
-
+        probs = _ensemble_multiclass_probs(self.ensemble_members, x, self.temperature)[0]
         diagnostics = _ood_guard_diagnostics({"BMI": float(bmi), "Age": float(age), "BPHigh": float(bp_high)}, self.feature_profile)
         blended, _ = _mix_prob_sources({"model": (1.0 - diagnostics["mix_weight"], probs)}, self.fallback_probs)
         return blended
@@ -687,10 +767,7 @@ class FamilyHxPrior:
 
 @dataclass
 class FamilyHxProxyModel:
-    coef: np.ndarray
-    intercept: np.ndarray
-    scaler_mean: np.ndarray
-    scaler_scale: np.ndarray
+    ensemble_members: list
     fallback: np.ndarray
     feature_profile: dict
     table: dict
@@ -709,9 +786,7 @@ class FamilyHxProxyModel:
     def _raw_model_probs(self, bmi, age, bp_high_flag):
         bp_high = _validate_bp_high_flag(bp_high_flag)
         x = np.array([[float(bmi), float(age), float(bp_high)]], dtype=float)
-        x_scaled = (x - self.scaler_mean) / np.maximum(self.scaler_scale, 1e-6)
-        logits = ((x_scaled @ self.coef.T) + self.intercept) / max(float(self.temperature), 1e-6)
-        p_yes = 1.0 / (1.0 + np.exp(-logits[0, 0]))
+        p_yes = _ensemble_binary_probs(self.ensemble_members, x, self.temperature)[0]
         return _normalise_probs(np.array([1.0 - p_yes, p_yes], dtype=float))
 
     def _lookup_unconditional(self, bmi, age, bp_high_flag):
@@ -757,7 +832,7 @@ class FamilyHxProxyModel:
         return probs
 
 
-def train_glucose_imputer_artifact(pima_path=PIMA_PATH, output_path=GLUCOSE_IMPUTER_PATH, temperature=1.0):
+def train_glucose_imputer_artifact(pima_path=PIMA_PATH, output_path=GLUCOSE_IMPUTER_PATH, temperature=None):
     split_frames = split_pima_train_validation_holdout(pima_path)
     train_df = _rename_imputation_frame(split_frames["train"].copy())
     validation_df = _rename_imputation_frame(split_frames["validation"].copy())
@@ -772,12 +847,18 @@ def train_glucose_imputer_artifact(pima_path=PIMA_PATH, output_path=GLUCOSE_IMPU
     holdout_x = holdout_df[IMPUTER_FEATURE_COLUMNS].to_numpy(dtype=float)
     holdout_y = holdout_df["glucose_bucket"].to_numpy(dtype=int)
 
-    scaler, model = _fit_multiclass_logistic(train_x, train_y)
-    validation_logits = scaler.transform(validation_x) @ model.coef_.T + model.intercept_
-    selected_temperature = _select_multiclass_temperature(validation_logits, validation_y, model.classes_)
+    ensemble_members = _fit_multiclass_ensemble(train_x, train_y, ENSEMBLE_SEEDS)
+    classes = np.array(ensemble_members[0]["classes"], dtype=int)
+    validation_probs_uncal = _ensemble_multiclass_probs(ensemble_members, validation_x, 1.0)
+    if temperature is None:
+        validation_logits = np.log(np.clip(validation_probs_uncal, 1e-8, 1.0))
+        selected_temperature = _select_multiclass_temperature(validation_logits, validation_y, classes)
+        temperature_selection_mode = "validation_search"
+    else:
+        selected_temperature = float(temperature)
+        temperature_selection_mode = "fixed_override"
 
-    holdout_logits = scaler.transform(holdout_x) @ model.coef_.T + model.intercept_
-    holdout_probs = _multiclass_probs_from_logits(holdout_logits, selected_temperature, model.classes_)
+    holdout_probs = _ensemble_multiclass_probs(ensemble_members, holdout_x, selected_temperature)
     holdout_high_glucose = holdout_probs[:, 2] + holdout_probs[:, 3]
 
     train_oof_probs = _oof_multiclass_probs(train_x, train_y)
@@ -790,6 +871,9 @@ def train_glucose_imputer_artifact(pima_path=PIMA_PATH, output_path=GLUCOSE_IMPU
         "feature_order": feature_order,
         "calibration_method": "temperature_scaling",
         "selected_temperature": round(float(selected_temperature), 6),
+        "temperature_selection_mode": temperature_selection_mode,
+        "ensemble_seed_count": int(len(ENSEMBLE_SEEDS)),
+        "ensemble_seeds": [int(seed) for seed in ENSEMBLE_SEEDS],
         "evaluation_protocol": "train_fit_validation_temperature_holdout_report",
         "metric_priority": {"primary": "holdout_metrics", "secondary": "oof_training_metrics"},
         "oof_training_metrics": {
@@ -818,17 +902,16 @@ def train_glucose_imputer_artifact(pima_path=PIMA_PATH, output_path=GLUCOSE_IMPU
             target_name="GlucoseBucket4",
             feature_order=feature_order,
             feature_profile=feature_profile,
+            ensemble_seeds=ENSEMBLE_SEEDS,
+            temperature_selection_mode=temperature_selection_mode,
         ),
     }
 
     artifact = {
         "artifact_metadata_version": ARTIFACT_METADATA_VERSION,
         "feature_order": feature_order,
-        "classes": model.classes_.astype(int).tolist(),
-        "coef": model.coef_.tolist(),
-        "intercept": model.intercept_.tolist(),
-        "scaler_mean": scaler.mean_.tolist(),
-        "scaler_scale": scaler.scale_.tolist(),
+        "classes": classes.tolist(),
+        "ensemble_members": ensemble_members,
         "temperature": float(selected_temperature),
         "fallback_probs": fallback_probs.tolist(),
         "feature_profile": feature_profile,
@@ -872,6 +955,8 @@ def train_fhx_prior_artifact(pima_path=PIMA_PATH, output_path=FHX_IMPUTER_PATH, 
             target_name="FamilyHxProxy",
             feature_order=list(IMPUTER_FEATURE_COLUMNS),
             feature_profile=feature_profile,
+            ensemble_seeds=[],
+            temperature_selection_mode="not_applicable",
         ),
     }
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
@@ -883,7 +968,7 @@ def train_fhx_prior_artifact(pima_path=PIMA_PATH, output_path=FHX_IMPUTER_PATH, 
 def train_fhx_model_artifact(
     pima_path=PIMA_PATH,
     output_path=FHX_MODEL_PATH,
-    temperature=1.0,
+    temperature=None,
     fallback_prior_output_path=FHX_IMPUTER_PATH,
 ):
     split_frames = split_pima_train_validation_holdout(pima_path)
@@ -902,11 +987,16 @@ def train_fhx_model_artifact(
     holdout_x = holdout_df[IMPUTER_FEATURE_COLUMNS].to_numpy(dtype=float)
     holdout_y = holdout_df["family_hx_proxy"].to_numpy(dtype=int)
 
-    scaler, model = _fit_binary_logistic(train_x, train_y)
-    validation_logits = (scaler.transform(validation_x) @ _as_binary_coef(model).T + _as_binary_intercept(model)).ravel()
-    selected_temperature = _select_binary_temperature(validation_logits, validation_y)
-    holdout_logits = (scaler.transform(holdout_x) @ _as_binary_coef(model).T + _as_binary_intercept(model)).ravel()
-    holdout_probs = _binary_probs_from_logits(holdout_logits, selected_temperature)
+    ensemble_members = _fit_binary_ensemble(train_x, train_y, ENSEMBLE_SEEDS)
+    validation_probs_uncal = _ensemble_binary_probs(ensemble_members, validation_x, 1.0)
+    if temperature is None:
+        validation_logits = np.log(np.clip(validation_probs_uncal, 1e-8, 1.0) / np.clip(1.0 - validation_probs_uncal, 1e-8, 1.0))
+        selected_temperature = _select_binary_temperature(validation_logits, validation_y)
+        temperature_selection_mode = "validation_search"
+    else:
+        selected_temperature = float(temperature)
+        temperature_selection_mode = "fixed_override"
+    holdout_probs = _ensemble_binary_probs(ensemble_members, holdout_x, selected_temperature)
     train_oof_probs = _oof_binary_probs(train_x, train_y)
 
     imputer_metrics = {
@@ -915,6 +1005,9 @@ def train_fhx_model_artifact(
         "evaluation_protocol": "train_fit_validation_temperature_holdout_report",
         "calibration_method": "temperature_scaling",
         "selected_temperature": round(float(selected_temperature), 6),
+        "temperature_selection_mode": temperature_selection_mode,
+        "ensemble_seed_count": int(len(ENSEMBLE_SEEDS)),
+        "ensemble_seeds": [int(seed) for seed in ENSEMBLE_SEEDS],
         "metric_priority": {"primary": "holdout_metrics", "secondary": "oof_training_metrics"},
         "note": "FamilyHxProxy is derived from DiabetesPedigreeFunction >= 0.5 and is not true recovered family history.",
         "proxy_handling": {
@@ -950,16 +1043,15 @@ def train_fhx_model_artifact(
             target_name="FamilyHxProxy",
             feature_order=feature_order,
             feature_profile=feature_profile,
+            ensemble_seeds=ENSEMBLE_SEEDS,
+            temperature_selection_mode=temperature_selection_mode,
         ),
     }
 
     artifact = {
         "artifact_metadata_version": ARTIFACT_METADATA_VERSION,
         "feature_order": feature_order,
-        "coef": _as_binary_coef(model).tolist(),
-        "intercept": _as_binary_intercept(model).tolist(),
-        "scaler_mean": scaler.mean_.tolist(),
-        "scaler_scale": scaler.scale_.tolist(),
+        "ensemble_members": ensemble_members,
         "temperature": float(selected_temperature),
         "target": "FamilyHxProxy",
         "fallback": prior_payload["fallback"],
@@ -1007,8 +1099,8 @@ def train_and_save_imputation_artifacts(
     fhx_output_path=FHX_IMPUTER_PATH,
     fhx_model_output_path=FHX_MODEL_PATH,
     metrics_output_path=IMPUTER_METRICS_PATH,
-    glucose_temperature=1.0,
-    fhx_temperature=1.0,
+    glucose_temperature=None,
+    fhx_temperature=None,
 ):
     os.makedirs(OUTPUTS_DIR, exist_ok=True)
     glucose_artifact, glucose_metrics = train_glucose_imputer_artifact(
@@ -1052,10 +1144,7 @@ def load_glucose_imputer(path=GLUCOSE_IMPUTER_PATH):
     art = _load_json_checked(path, "glucose")
     return GlucoseImputer(
         classes=np.array(art["classes"], dtype=int),
-        coef=np.array(art["coef"], dtype=float),
-        intercept=np.array(art["intercept"], dtype=float),
-        scaler_mean=np.array(art["scaler_mean"], dtype=float),
-        scaler_scale=np.array(art["scaler_scale"], dtype=float),
+        ensemble_members=art["ensemble_members"],
         fallback_probs=np.array(art["fallback_probs"], dtype=float),
         feature_profile=art["feature_profile"],
         temperature=float(art.get("temperature", 1.0)),
@@ -1079,10 +1168,7 @@ def load_fhx_model(path=FHX_MODEL_PATH):
         return None
     art = _load_json_checked(path, "fhx_model")
     return FamilyHxProxyModel(
-        coef=np.array(art["coef"], dtype=float),
-        intercept=np.array(art["intercept"], dtype=float),
-        scaler_mean=np.array(art["scaler_mean"], dtype=float),
-        scaler_scale=np.array(art["scaler_scale"], dtype=float),
+        ensemble_members=art["ensemble_members"],
         fallback=np.array(art["fallback"], dtype=float),
         feature_profile=art["feature_profile"],
         table=art.get("table", {}),

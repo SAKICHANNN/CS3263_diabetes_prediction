@@ -42,10 +42,25 @@ def main():
         default=4242,
         help="Base random seed for multiple-imputation draws.",
     )
+    parser.add_argument(
+        "--glucose-temperature",
+        type=float,
+        default=None,
+        help="Optional fixed temperature override for the glucose imputer. If omitted, validation search is used.",
+    )
+    parser.add_argument(
+        "--fhx-temperature",
+        type=float,
+        default=None,
+        help="Optional fixed temperature override for the FamilyHxProxy imputer. If omitted, validation search is used.",
+    )
     args = parser.parse_args()
 
     if args.train_imputers:
-        train_and_save_imputation_artifacts()
+        train_and_save_imputation_artifacts(
+            glucose_temperature=args.glucose_temperature,
+            fhx_temperature=args.fhx_temperature,
+        )
         print(f"[OK] Glucose imputer saved: {GLUCOSE_IMPUTER_PATH}")
         print(f"[OK] FamilyHx proxy model saved: {FHX_MODEL_PATH}")
         print(f"[OK] FamilyHx prior fallback saved: {FHX_IMPUTER_PATH}")

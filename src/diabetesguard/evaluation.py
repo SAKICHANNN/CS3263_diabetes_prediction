@@ -729,8 +729,6 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
         "conditional_soft_impute",
         "conditional_multiple_impute",
     }
-    if primary_mode == "leakage_sim":
-        raise ValueError("leakage_sim is restricted to internal debugging and cannot be used as a public fairness reporting mode.")
     if primary_mode not in valid_modes:
         raise ValueError(f"Unknown fairness mode: {primary_mode}")
 
@@ -819,7 +817,7 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
     def _attach_sample_metadata(result, calibration_mode):
         return {**result, "overall_metadata": _balanced_sample_metadata(calibration_mode)}
 
-    def _score_row(row, mode, leakage_rng=None, draw_rng=None):
+    def _score_row(row, mode, draw_rng=None):
         age_num = BRFSS_AGE_MIDPOINT.get(int(row.Age), 50)
         bp_val = float(HIGHBP_TO_DIASTOLIC_PROXY[int(row.HighBP)])
         bmi_val = float(row.BMI)
@@ -848,21 +846,16 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
             fh_idx = int(draw_rng.choice([0, 1], p=fhx_probs))
             evidence = {**base_evidence, "Glucose": g_idx, "FamilyHx": fh_idx}
             return float(bn.infer(evidence, compute_drivers=False, model_variant="full_bn")["p_yes"])
-        if mode == "leakage_sim":
-            g_idx = int(leakage_rng.choice([0, 1, 2, 3], p=[0.03, 0.12, 0.45, 0.40])) if int(row.label) == 1 else int(leakage_rng.choice([0, 1, 2, 3], p=[0.45, 0.28, 0.18, 0.09]))
-            fh_idx = int(leakage_rng.choice([0, 1], p=[0.35, 0.65] if int(row.label) == 1 else [0.65, 0.35]))
-            evidence = {**base_evidence, "Glucose": g_idx, "FamilyHx": fh_idx}
-            return float(bn.infer(evidence, compute_drivers=False, model_variant="full_bn")["p_yes"])
         raise ValueError(f"Unsupported fairness scoring mode: {mode}")
 
-    def _score_groups(group_frames, mode, leakage_rng=None, draw_rng=None):
+    def _score_groups(group_frames, mode, draw_rng=None):
         scored_groups = {}
         for group_name, grp in group_frames.items():
-            scored_groups[group_name] = [(_score_row(row, mode, leakage_rng=leakage_rng, draw_rng=draw_rng), int(row.label)) for _, row in grp.iterrows()]
+            scored_groups[group_name] = [(_score_row(row, mode, draw_rng=draw_rng), int(row.label)) for _, row in grp.iterrows()]
         return scored_groups
 
-    def _eval_mode(mode, thresholds, calibration_mode, leakage_rng=None, draw_rng=None):
-        scored_groups = _score_groups(subgroup_report_data, mode, leakage_rng=leakage_rng, draw_rng=draw_rng)
+    def _eval_mode(mode, thresholds, calibration_mode, draw_rng=None):
+        scored_groups = _score_groups(subgroup_report_data, mode, draw_rng=draw_rng)
         return _attach_sample_metadata(_evaluate_scored_groups(scored_groups, thresholds), calibration_mode=calibration_mode)
 
     def _pool_mi_draws(draw_mode_results, draw_seeds):
