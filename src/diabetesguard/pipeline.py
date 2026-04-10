@@ -213,6 +213,13 @@ def run_full_pipeline(
                 f"(pos {missing_audit['observed_feature_positive_coverage']:.1%}, "
                 f"neg {missing_audit['observed_feature_negative_coverage']:.1%})"
             )
+        if "coverage_guardrail" in fairness and fairness["coverage_guardrail"].get("applied"):
+            guardrail = fairness["coverage_guardrail"]
+            print(
+                "  Coverage guardrail: "
+                f"{'PASS' if guardrail['pass'] else 'FAIL'}  "
+                f"(min subgroup scoreable coverage {guardrail['minimum_group_coverage']:.1%} vs target {guardrail['min_required_group_coverage']:.1%})"
+            )
         if "thresholds" in fairness:
             print(f"  Group thresholds: {fairness['thresholds']}")
         dev_summary = fairness.get("development_summary") or fairness.get("repeat_summary")

@@ -369,8 +369,9 @@ class BayesianNetwork:
             },
             "auto_routing_policy": {
                 "uses_primary_when": "All complete-evidence BN inputs are observed",
-                "uses_fallback_when": "Glucose or FamilyHx is unavailable but BMI/Age/BP are observed",
-                "fallback_note": "The observed-only path is a robustness fallback for partial-observation settings and fairness auditing, not the primary complete-evidence diagnostic path.",
+                "uses_primary_partial_evidence_when": "BMI/Age/BP are observed and at least one of Glucose or FamilyHx is also observed",
+                "uses_fallback_when": "Only BMI/Age/BP are observed and neither Glucose nor FamilyHx is available",
+                "fallback_note": "The observed-only path is a robustness fallback for strictly observed-only settings and fairness auditing, not the primary path when any higher-value clinical evidence is already present.",
             },
         }
 
@@ -386,7 +387,7 @@ class BayesianNetwork:
             return PRIMARY_DIAGNOSTIC_VARIANT, "complete_evidence_primary_path"
         if has_observed_only_features:
             if any(node in evidence for node in ("Glucose", "FamilyHx")):
-                return FALLBACK_DIAGNOSTIC_VARIANT, "partial_observation_fallback_path_with_extra_partial_inputs"
+                return PRIMARY_DIAGNOSTIC_VARIANT, "partial_evidence_primary_path_with_observed_only_support"
             return FALLBACK_DIAGNOSTIC_VARIANT, "partial_observation_fallback_path"
         return INSUFFICIENT_EVIDENCE_VARIANT, "insufficient_evidence_requires_additional_measurement"
 

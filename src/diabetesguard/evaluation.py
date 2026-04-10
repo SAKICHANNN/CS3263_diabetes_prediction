@@ -49,6 +49,7 @@ THRESHOLD_AGGREGATION_CANDIDATES = (
 FAIRNESS_BOOTSTRAP_RESAMPLES = 2000
 FAIRNESS_PERMUTATION_DRAWS = 500
 OBSERVED_ONLY_REQUIRED_COLUMNS = ("BMI", "Age", "HighBP")
+FAIRNESS_MIN_GROUP_SCOREABLE_COVERAGE = 0.95
 
 
 def _fallback_demo_cases():
@@ -397,6 +398,42 @@ def _aggregate_scoreability_audit(group_audits):
         "subgroup_positive_coverage": _summary_stats(positive_coverage_values),
         "subgroup_negative_coverage": _summary_stats(negative_coverage_values),
     }
+
+
+def _coverage_guardrail_summary(deployment_missingness_audit, min_group_coverage=FAIRNESS_MIN_GROUP_SCOREABLE_COVERAGE):
+    if not deployment_missingness_audit or "groups" not in deployment_missingness_audit:
+        return {
+            "applied": False,
+            "pass": True,
+            "min_required_group_coverage": round(float(min_group_coverage), 4),
+            "note": "No deployment missingness audit is available, so the coverage guardrail is not applied.",
+        }
+    group_coverages = {
+        group_name: round(float(group_audit.get("observed_feature_coverage", 0.0)), 4)
+        for group_name, group_audit in deployment_missingness_audit["groups"].items()
+    }
+    minimum_group_coverage = min(group_coverages.values()) if group_coverages else 0.0
+    return {
+        "applied": True,
+        "pass": float(minimum_group_coverage) >= float(min_group_coverage),
+        "min_required_group_coverage": round(float(min_group_coverage), 4),
+        "minimum_group_coverage": round(float(minimum_group_coverage), 4),
+        "group_coverages": group_coverages,
+        "claim_rule": "Each audited subgroup must meet the minimum observed-feature scoreable coverage before a fairness pass can be claimed.",
+    }
+
+
+def _apply_coverage_guardrail(result, deployment_missingness_audit):
+    guardrail = _coverage_guardrail_summary(deployment_missingness_audit)
+    prior_fair = bool(result.get("fair", False))
+    guarded_fair = prior_fair and bool(guardrail["pass"])
+    output = dict(result)
+    output["fair_without_coverage_guardrail"] = prior_fair
+    output["fair"] = guarded_fair
+    output["coverage_guardrail"] = guardrail
+    if guardrail.get("applied"):
+        output["fairness_claim_rule"] = "disparity_guardrails_and_minimum_group_scoreable_coverage"
+    return output
 
 
 def evaluate_bn(bn, cases):
@@ -907,10 +944,11 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
             },
             "overall_metadata": _synthetic_sample_metadata(),
         }
+        base_with_guardrail = _apply_coverage_guardrail(base, None)
         return {
-            **base,
+            **base_with_guardrail,
             "fairness_mode": "fallback_synthetic",
-            "mode_comparison": {"fallback_synthetic": {**base, "valid_for_reporting": True}},
+            "mode_comparison": {"fallback_synthetic": {**base_with_guardrail, "valid_for_reporting": True}},
             "deployment_missingness_audit": {
                 "scope": "synthetic_fallback_only",
                 "note": "BRFSS fairness audit unavailable, so no deployment missingness audit can be computed.",
@@ -1572,12 +1610,20 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
     if "conditional_multiple_impute" in all_modes:
         all_modes["conditional_multiple_impute"]["valid_for_reporting"] = False
 
-    primary = all_modes[primary_mode]
+    guarded_modes = {
+        mode_name: _apply_coverage_guardrail(mode_result, deployment_missingness_audit)
+        for mode_name, mode_result in all_modes.items()
+    }
+    for mode_name in all_modes:
+        if "valid_for_reporting" in all_modes[mode_name]:
+            guarded_modes[mode_name]["valid_for_reporting"] = all_modes[mode_name]["valid_for_reporting"]
+
+    primary = guarded_modes[primary_mode]
     return {
         **primary,
         "fairness_mode": primary_mode,
         "imputer_covariates": imputer_covariates,
-        "mode_comparison": all_modes,
+        "mode_comparison": guarded_modes,
         "deployment_missingness_audit": deployment_missingness_audit,
     }
 
