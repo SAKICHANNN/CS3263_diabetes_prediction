@@ -1,7 +1,7 @@
 import json
 import os
 
-from .bn import BayesianNetwork
+from .bn import BayesianNetwork, SUPPORTED_RISK_MODELS
 from .coordinator import coordinator_agent
 from .evaluation import (
     PIMA_HOLDOUT_CASES,
@@ -17,15 +17,17 @@ from .mdp import ACTION_NAMES, GAMMA, build_transitions_rewards, encode_state, e
 from .paths import MUSTAFA_PATH, OUTPUTS_DIR, RESULTS_PATH
 
 
-def build_validation_policy_metadata(threshold=0.40, scope="primary_validation"):
+def build_validation_policy_metadata(metrics_block, scope="primary_validation"):
     note = (
-        "External validation metrics use a single global decision threshold and should not be conflated with BRFSS fairness-policy thresholds."
+        "Validation metrics use thresholds selected on the disjoint Pima validation split and should not be conflated with BRFSS fairness-policy thresholds."
         if scope == "primary_validation"
-        else "Internal holdout metrics use the same single global decision threshold and should be interpreted separately from BRFSS fairness-policy thresholds."
+        else "Internal holdout metrics use thresholds selected on the disjoint Pima validation split and should be interpreted separately from BRFSS fairness-policy thresholds."
     )
+    thresholds = metrics_block.get("validation_selected_thresholds", {})
     return {
-        "policy_type": "global_threshold",
-        "threshold": float(threshold),
+        "policy_type": "validation_selected_variant_thresholds",
+        "thresholds": thresholds,
+        "model_variant": metrics_block.get("model_variant"),
         "scope": scope,
         "note": note,
     }
@@ -58,7 +60,9 @@ def build_mdp_followup_plan(coord, pi_star, T_mat, has_glucose_observation=False
     }
 
 
-def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute_equalized_fnr", mi_draws=30, mi_seed=4242):
+def run_full_pipeline(verbose=True, fairness_mode="observed_only_equalized_fnr", mi_draws=30, mi_seed=4242, risk_model="auto"):
+    if risk_model not in SUPPORTED_RISK_MODELS:
+        raise ValueError(f"Unsupported risk model: {risk_model}")
     if verbose:
         print("=" * 65)
         print("  DiabetesGuard - CS3263 Project: Full System Run")
@@ -77,13 +81,13 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute_equal
         print("\n" + "-" * 65)
         print("[Evaluation] BN Performance on Primary Validation Set")
         print("-" * 65)
-    bn = BayesianNetwork()
+    bn = BayesianNetwork(risk_model=risk_model)
     metrics = evaluate_bn(bn, PRIMARY_EVAL_CASES)
     metrics["evaluation_info"] = PRIMARY_EVAL_INFO
-    metrics["classification_policy"] = build_validation_policy_metadata(scope="primary_validation")
+    metrics["classification_policy"] = build_validation_policy_metadata(metrics, scope="primary_validation")
     internal_metrics = evaluate_bn(bn, PIMA_HOLDOUT_CASES)
     internal_metrics["evaluation_info"] = PIMA_HOLDOUT_INFO
-    internal_metrics["classification_policy"] = build_validation_policy_metadata(scope="internal_holdout")
+    internal_metrics["classification_policy"] = build_validation_policy_metadata(internal_metrics, scope="internal_holdout")
 
     if verbose:
         print(f"  Dataset: {PRIMARY_EVAL_INFO['dataset']}")
@@ -91,9 +95,11 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute_equal
         print(f"  Indep.:  {'Yes' if PRIMARY_EVAL_INFO['independent'] else 'No'}")
         if "note" in PRIMARY_EVAL_INFO:
             print(f"  Note:    {PRIMARY_EVAL_INFO['note']}")
-        print("  Policy:  Global threshold 0.40 for external validation only.")
+        print(f"  Risk model request: {risk_model}")
+        print(f"  Model variant used: {metrics['model_variant']}")
+        print(f"  Thresholds: {metrics['validation_selected_thresholds']}")
         cm = metrics["confusion_matrix"]
-        print(f"\n  Confusion Matrix (threshold=0.40):")
+        print("\n  Confusion Matrix (validation-selected threshold):")
         print("                 Pred=No   Pred=Yes")
         print(f"  Actual=No        {cm[0][0]:3d}       {cm[0][1]:3d}")
         print(f"  Actual=Yes       {cm[1][0]:3d}       {cm[1][1]:3d}")
@@ -102,6 +108,9 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute_equal
         print(f"  Specificity: {metrics['specificity']:.1%}")
         print(f"  Precision:   {metrics['ppv']:.1%}")
         print(f"  AUC:         {metrics['auc']:.3f}")
+        print(f"  PR-AUC:      {metrics['pr_auc']:.3f}")
+        print(f"  Brier:       {metrics['brier']:.3f}")
+        print(f"  Unique scores: {metrics['unique_score_count']}")
         print("\n  Per-case results:")
         for c in metrics["per_case"]:
             flag = "OK" if c["pred"] == c["true"] else "!!"
@@ -131,6 +140,7 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute_equal
         print(f"  Accuracy:    {internal_metrics['accuracy']:.1%}")
         print(f"  Sensitivity: {internal_metrics['sensitivity']:.1%}")
         print(f"  Specificity: {internal_metrics['specificity']:.1%}")
+        print(f"  AUC / PR-AUC:{internal_metrics['auc']:.3f} / {internal_metrics['pr_auc']:.3f}")
 
     if verbose:
         print("\n" + "-" * 65)
@@ -186,7 +196,7 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute_equal
         evidence = bn.discretise(glucose=g, bmi=b, age=a, bp_diastolic=bp, family_hx=fh)
         bn_result = bn.infer(evidence)
         if verbose:
-            print(f"\n  [Agent 1 - BN] P(T2DM=Yes)={bn_result['p_yes']:.1%}  Confidence={bn_result['confidence']}")
+            print(f"\n  [Agent 1 - BN] P(T2DM=Yes)={bn_result['p_yes']:.1%}  Confidence={bn_result['confidence']}  Model={bn_result['model_variant']}")
             for d in bn_result["top_drivers"]:
                 print(f"    Driver: {d['feature']} (impact +{d['impact']:.1%})")
 
@@ -235,6 +245,12 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute_equal
             print(f"  Skipped: {ood['error']}")
 
     export = {
+        "model_variant": risk_model,
+        "risk_model_registry": bn.get_model_registry(),
+        "threshold_table": {
+            "validation_selected_global_thresholds": bn.get_threshold_table(),
+            "fairness_thresholds": fairness.get("thresholds"),
+        },
         "metrics": metrics,
         "internal_holdout_metrics": internal_metrics,
         "ablation": nb,
@@ -256,6 +272,7 @@ def run_full_pipeline(verbose=True, fairness_mode="conditional_soft_impute_equal
         "demo_results": {
             k: {
                 "p_yes": v["bn"]["p_yes"],
+                "model_variant": v["bn"]["model_variant"],
                 "urgency": v["coordinator"]["urgency"],
                 "decision": v["coordinator"]["optimal_decision"],
                 "eu": v["coordinator"]["eu_optimal"],

@@ -1,34 +1,18 @@
+from __future__ import annotations
+
 import json
 import os
 from dataclasses import dataclass
 
 import numpy as np
-import pandas as pd
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import brier_score_loss, log_loss
+from sklearn.metrics import brier_score_loss, log_loss, roc_auc_score
+from sklearn.model_selection import StratifiedKFold
 from sklearn.preprocessing import StandardScaler
 
+from .datasets import load_pima_modeling_frame
+from .features import bucket_age, bucket_bmi, bucket_bp
 from .paths import FHX_IMPUTER_PATH, FHX_MODEL_PATH, GLUCOSE_IMPUTER_PATH, IMPUTER_METRICS_PATH, OUTPUTS_DIR, PIMA_PATH
-
-
-def _bmi_bucket(bmi):
-    return 0 if bmi < 25 else (1 if bmi < 30 else 2)
-
-
-def _age_bucket(age):
-    return 0 if age < 40 else (1 if age < 60 else 2)
-
-
-def _bp_bucket(bp_diastolic):
-    return 0 if bp_diastolic < 80 else (1 if bp_diastolic < 90 else 2)
-
-
-def _bp_high(bp_diastolic):
-    return 1 if bp_diastolic >= 80 else 0
-
-
-def _glucose_bucket(glucose):
-    return 0 if glucose < 100 else (1 if glucose < 126 else 2)
 
 
 def _normalise_probs(values):
@@ -57,11 +41,11 @@ class GlucoseImputer:
 
     def predict_proba(self, bmi, age, bp_high_flag):
         x = np.array([[float(bmi), float(age), float(bp_high_flag)]], dtype=float)
-        x_scaled = (x - self.scaler_mean) / self.scaler_scale
+        x_scaled = (x - self.scaler_mean) / np.maximum(self.scaler_scale, 1e-6)
         logits = (x_scaled @ self.coef.T + self.intercept) / max(float(self.temperature), 1e-6)
         probs_raw = _softmax(logits[0])
 
-        probs = np.zeros(3, dtype=float)
+        probs = np.zeros(4, dtype=float)
         for idx, cls in enumerate(self.classes.astype(int)):
             probs[cls] = probs_raw[idx]
         return _normalise_probs(probs)
@@ -74,7 +58,7 @@ class FamilyHxPrior:
 
     def predict_proba(self, bmi, age, bp_high_flag):
         bp_val = 85.0 if int(bp_high_flag) == 1 else 68.0
-        key = f"b{_bmi_bucket(float(bmi))}_a{_age_bucket(float(age))}_bp{_bp_bucket(bp_val)}"
+        key = f"b{bucket_bmi(float(bmi))}_a{bucket_age(float(age))}_bp{bucket_bp(bp_val)}"
         probs = self.table.get(key, self.fallback.tolist())
         return _normalise_probs(probs)
 
@@ -89,7 +73,7 @@ class FamilyHxProxyModel:
 
     def predict_proba(self, bmi, age, bp_high_flag):
         x = np.array([[float(bmi), float(age), float(bp_high_flag)]], dtype=float)
-        x_scaled = (x - self.scaler_mean) / self.scaler_scale
+        x_scaled = (x - self.scaler_mean) / np.maximum(self.scaler_scale, 1e-6)
         logits = ((x_scaled @ self.coef.T) + self.intercept) / max(float(self.temperature), 1e-6)
         p_yes = 1.0 / (1.0 + np.exp(-logits[0, 0]))
         probs = np.array([1.0 - p_yes, p_yes], dtype=float)
@@ -138,6 +122,12 @@ def _load_or_create_metrics(path):
     return {}
 
 
+def _update_metrics(path, section_name, metrics):
+    payload = _load_or_create_metrics(path)
+    payload[section_name] = metrics
+    _save_calibration_metrics(path, payload)
+
+
 def _as_binary_coef(model):
     if model.coef_.shape[0] == 1:
         return model.coef_
@@ -150,18 +140,26 @@ def _as_binary_intercept(model):
     return model.intercept_[1:2]
 
 
-def _update_metrics(path, section_name, metrics):
-    payload = _load_or_create_metrics(path)
-    payload[section_name] = metrics
-    _save_calibration_metrics(path, payload)
+def _prepare_pima_for_imputation(pima_path=PIMA_PATH):
+    df = load_pima_modeling_frame(pima_path)
+    return df.rename(
+        columns={
+            "GlucoseBucket": "glucose_bucket",
+            "BMIBucket": "bmi_bucket",
+            "AgeBucket": "age_bucket",
+            "BPBucket": "bp_bucket",
+            "BPHigh": "bp_high",
+            "FamilyHxProxy": "family_hx_proxy",
+        }
+    )
 
 
 def _fallback_fhx_prior_for_model(df, laplace_alpha=1.0):
     grouped = df.groupby(["bmi_bucket", "age_bucket", "bp_bucket"])["family_hx_proxy"]
     table = {}
-    for (b, a, bp), s in grouped:
-        yes_count = float(s.sum())
-        total = float(len(s))
+    for (b, a, bp), series in grouped:
+        yes_count = float(series.sum())
+        total = float(len(series))
         p_yes = (yes_count + laplace_alpha) / (total + 2.0 * laplace_alpha)
         key = f"b{int(b)}_a{int(a)}_bp{int(bp)}"
         table[key] = [round(1.0 - p_yes, 8), round(p_yes, 8)]
@@ -170,24 +168,33 @@ def _fallback_fhx_prior_for_model(df, laplace_alpha=1.0):
     return {"table": table, "fallback": fallback}
 
 
-def _prepare_pima_for_imputation(pima_path=PIMA_PATH):
-    if not os.path.exists(pima_path):
-        raise FileNotFoundError(f"Pima dataset not found: {pima_path}")
+def _oof_multiclass_probs(x, y):
+    oof_probs = np.zeros((len(y), len(np.unique(y))), dtype=float)
+    splitter = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+    for train_idx, test_idx in splitter.split(x, y):
+        scaler = StandardScaler()
+        x_train = scaler.fit_transform(x[train_idx])
+        x_test = scaler.transform(x[test_idx])
+        model = LogisticRegression(max_iter=2000, solver="lbfgs", random_state=42)
+        model.fit(x_train, y[train_idx])
+        probs = model.predict_proba(x_test)
+        for class_idx, class_label in enumerate(model.classes_.astype(int)):
+            oof_probs[test_idx, class_label] = probs[:, class_idx]
+    return oof_probs
 
-    df = pd.read_csv(pima_path)
-    req_cols = ["Glucose", "BMI", "BloodPressure", "Age", "DiabetesPedigreeFunction"]
-    missing_cols = [c for c in req_cols if c not in df.columns]
-    if missing_cols:
-        raise ValueError(f"Pima missing required columns: {missing_cols}")
 
-    df = df[(df["Glucose"] > 0) & (df["BMI"] > 0) & (df["BloodPressure"] > 0) & (df["Age"] > 0)].copy()
-    df["glucose_bucket"] = df["Glucose"].apply(_glucose_bucket).astype(int)
-    df["bmi_bucket"] = df["BMI"].apply(_bmi_bucket).astype(int)
-    df["age_bucket"] = df["Age"].apply(_age_bucket).astype(int)
-    df["bp_bucket"] = df["BloodPressure"].apply(_bp_bucket).astype(int)
-    df["bp_high"] = df["BloodPressure"].apply(_bp_high).astype(int)
-    df["family_hx_proxy"] = (df["DiabetesPedigreeFunction"] >= 0.5).astype(int)
-    return df
+def _oof_binary_probs(x, y):
+    oof_probs = np.zeros(len(y), dtype=float)
+    splitter = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+    for train_idx, test_idx in splitter.split(x, y):
+        scaler = StandardScaler()
+        x_train = scaler.fit_transform(x[train_idx])
+        x_test = scaler.transform(x[test_idx])
+        model = LogisticRegression(max_iter=2000, solver="lbfgs", random_state=42)
+        model.fit(x_train, y[train_idx])
+        probs = model.predict_proba(x_test)[:, 1]
+        oof_probs[test_idx] = probs
+    return oof_probs
 
 
 def train_glucose_imputer_artifact(pima_path=PIMA_PATH, output_path=GLUCOSE_IMPUTER_PATH, temperature=1.0):
@@ -197,20 +204,19 @@ def train_glucose_imputer_artifact(pima_path=PIMA_PATH, output_path=GLUCOSE_IMPU
 
     scaler = StandardScaler()
     x_scaled = scaler.fit_transform(x)
-    model = LogisticRegression(
-        max_iter=2000,
-        solver="lbfgs",
-        random_state=42,
-    )
+    model = LogisticRegression(max_iter=2000, solver="lbfgs", random_state=42)
     model.fit(x_scaled, y)
 
-    probs = model.predict_proba(x_scaled)
-    one_hot = np.eye(3)[y]
+    oof_probs = _oof_multiclass_probs(x, y)
+    one_hot = np.eye(4)[y]
     metrics = {
         "feature_order": ["BMI", "Age", "BPHigh"],
-        "log_loss": round(float(log_loss(y, probs, labels=[0, 1, 2])), 6),
-        "brier_multiclass_mse": round(float(np.mean((one_hot - probs) ** 2)), 6),
-        "reliability_high_glucose": _reliability_bins_binary((y == 2).astype(int), probs[:, 2]),
+        "target": "GlucoseBucket4",
+        "evaluation_protocol": "5-fold_stratified_oof",
+        "log_loss": round(float(log_loss(y, oof_probs, labels=[0, 1, 2, 3])), 6),
+        "brier_multiclass_mse": round(float(np.mean((one_hot - oof_probs) ** 2)), 6),
+        "high_glucose_ovr_auc": round(float(roc_auc_score((y >= 2).astype(int), oof_probs[:, 2] + oof_probs[:, 3])), 6),
+        "reliability_high_glucose": _reliability_bins_binary((y >= 2).astype(int), oof_probs[:, 2] + oof_probs[:, 3]),
     }
     _update_metrics(_artifact_metrics_path(output_path), "glucose", metrics)
 
@@ -234,9 +240,9 @@ def train_fhx_prior_artifact(pima_path=PIMA_PATH, output_path=FHX_IMPUTER_PATH, 
     grouped = df.groupby(["bmi_bucket", "age_bucket", "bp_bucket"])["family_hx_proxy"]
 
     table = {}
-    for (b, a, bp), s in grouped:
-        yes_count = float(s.sum())
-        total = float(len(s))
+    for (b, a, bp), series in grouped:
+        yes_count = float(series.sum())
+        total = float(len(series))
         p_yes = (yes_count + laplace_alpha) / (total + 2.0 * laplace_alpha)
         key = f"b{int(b)}_a{int(a)}_bp{int(bp)}"
         table[key] = [round(1.0 - p_yes, 8), round(p_yes, 8)]
@@ -249,6 +255,7 @@ def train_fhx_prior_artifact(pima_path=PIMA_PATH, output_path=FHX_IMPUTER_PATH, 
         "laplace_alpha": float(laplace_alpha),
         "fallback": fallback,
         "table": table,
+        "target": "FamilyHistoryProxy",
     }
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
     with open(output_path, "w", encoding="utf-8") as f:
@@ -271,13 +278,16 @@ def train_fhx_model_artifact(
     model = LogisticRegression(max_iter=2000, solver="lbfgs", random_state=42)
     model.fit(x_scaled, y)
 
-    probs = model.predict_proba(x_scaled)
-    p_yes = probs[:, 1]
+    oof_probs = _oof_binary_probs(x, y)
     metrics = {
         "feature_order": ["BMI", "Age", "BPHigh"],
-        "log_loss": round(float(log_loss(y, probs, labels=[0, 1])), 6),
-        "brier_binary": round(float(brier_score_loss(y, p_yes)), 6),
-        "reliability_yes": _reliability_bins_binary(y, p_yes),
+        "target": "FamilyHistoryProxy",
+        "evaluation_protocol": "5-fold_stratified_oof",
+        "note": "Family history is a proxy target derived from DiabetesPedigreeFunction >= 0.5, not true recovered family history.",
+        "log_loss": round(float(log_loss(y, np.column_stack([1.0 - oof_probs, oof_probs]), labels=[0, 1])), 6),
+        "brier_binary": round(float(brier_score_loss(y, oof_probs)), 6),
+        "roc_auc": round(float(roc_auc_score(y, oof_probs)), 6),
+        "reliability_yes": _reliability_bins_binary(y, oof_probs),
     }
     _update_metrics(_artifact_metrics_path(output_path), "family_hx_proxy", metrics)
 
@@ -288,13 +298,12 @@ def train_fhx_model_artifact(
         "scaler_mean": scaler.mean_.tolist(),
         "scaler_scale": scaler.scale_.tolist(),
         "temperature": float(temperature),
-        "target": "FamilyHxProxy",
+        "target": "FamilyHistoryProxy",
     }
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
     with open(output_path, "w", encoding="utf-8") as f:
         json.dump(artifact, f, indent=2)
 
-    # Keep prior artifact as compatibility fallback.
     if not os.path.exists(fallback_prior_output_path):
         prior_payload = _fallback_fhx_prior_for_model(df)
         with open(fallback_prior_output_path, "w", encoding="utf-8") as f:
@@ -304,7 +313,8 @@ def train_fhx_model_artifact(
                     "laplace_alpha": 1.0,
                     "fallback": prior_payload["fallback"],
                     "table": prior_payload["table"],
-                    "note": "Fallback prior for FamilyHxProxyModel",
+                    "target": "FamilyHistoryProxy",
+                    "note": "Fallback prior for the family-history proxy model.",
                 },
                 f,
                 indent=2,
@@ -357,10 +367,7 @@ def load_glucose_imputer(path=GLUCOSE_IMPUTER_PATH):
 def load_fhx_prior(path=FHX_IMPUTER_PATH):
     with open(path, "r", encoding="utf-8") as f:
         art = json.load(f)
-    return FamilyHxPrior(
-        table=art.get("table", {}),
-        fallback=np.array(art.get("fallback", [0.55, 0.45]), dtype=float),
-    )
+    return FamilyHxPrior(table=art.get("table", {}), fallback=np.array(art.get("fallback", [0.55, 0.45]), dtype=float))
 
 
 def load_fhx_model(path=FHX_MODEL_PATH):

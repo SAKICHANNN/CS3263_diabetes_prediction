@@ -14,15 +14,22 @@ def main():
     )
     parser.add_argument(
         "--fairness-mode",
-        default="conditional_soft_impute_equalized_fnr",
+        default="observed_only_equalized_fnr",
         choices=[
             "leakage_sim",
+            "observed_only",
+            "observed_only_equalized_fnr",
             "marginalise",
             "conditional_soft_impute",
-            "conditional_soft_impute_equalized_fnr",
             "conditional_multiple_impute",
         ],
         help="Fairness evaluation mode for BRFSS analysis.",
+    )
+    parser.add_argument(
+        "--risk-model",
+        default="auto",
+        choices=["full_bn", "observed_only_bn", "auto"],
+        help="Risk model variant for inference: full BN, observed-only model, or automatic routing.",
     )
     parser.add_argument(
         "--mi-draws",
@@ -51,6 +58,7 @@ def main():
         fairness_mode=args.fairness_mode,
         mi_draws=args.mi_draws,
         mi_seed=args.mi_seed,
+        risk_model=args.risk_model,
     )
     write_results(export, RESULTS_PATH)
     print("\n\n[OK] results.json saved.")

@@ -1,157 +1,492 @@
-import math
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import lru_cache
 from itertools import product
 
 import numpy as np
+import pandas as pd
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import brier_score_loss, roc_auc_score
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-
-DATASET_STATS = {
-    "pima_N": 724,
-    "pima_prevalence": 0.344,
-    "brfss_N": 253680,
-    "brfss_prevalence": 0.139,
-    "mustafa_N": 100000,
-    "mustafa_prevalence": 0.085,
-}
-
-NODES = {
-    "Glucose": ["Low", "Normal", "High"],
-    "BMI": ["Normal", "Overweight", "Obese"],
-    "Age": ["Young", "Middle", "Senior"],
-    "BP": ["Normal", "Elevated", "High"],
-    "FamilyHx": ["No", "Yes"],
-    "T2DM": ["No", "Yes"],
-}
-
-PRIORS = {
-    "Glucose": np.array([0.28, 0.30, 0.42]),
-    "BMI": np.array([0.284, 0.370, 0.346]),
-    "Age": np.array([0.151, 0.498, 0.351]),
-    "FamilyHx": np.array([0.55, 0.45]),
-}
-
-CPT_BP_given_BMI = np.array(
-    [
-        [0.721, 0.584, 0.435],
-        [0.195, 0.280, 0.355],
-        [0.084, 0.136, 0.210],
-    ]
+from .datasets import split_pima_train_validation_holdout
+from .features import (
+    FAMILY_HX_LABELS,
+    FEATURE_BUCKET_LABELS,
+    HIGHBP_TO_DIASTOLIC_PROXY,
+    bucket_age,
+    bucket_bmi,
+    bucket_bp,
+    bucket_glucose,
+    feature_label,
+    feature_state_size,
+    low_risk_raw_value,
+    representative_value,
 )
 
 
-def build_t2dm_cpt():
-    coef_glucose = [0.00, 0.85, 2.20]
-    coef_bmi = [0.00, 0.55, 1.10]
-    coef_age = [0.00, 0.60, 1.20]
-    coef_bp = [0.00, 0.30, 0.55]
-    coef_familyhx = [0.00, 0.75]
-    intercept = -3.20
+DATASET_STATS = {
+    "pima_split_seed": 2025,
+    "pima_validation_per_class": 60,
+    "pima_holdout_per_class": 60,
+}
 
-    cpt = np.zeros((2, 3, 3, 3, 3, 2))
-    for g, b, a, bp, fh in product(range(3), range(3), range(3), range(3), range(2)):
-        logit = intercept + coef_glucose[g] + coef_bmi[b] + coef_age[a] + coef_bp[bp] + coef_familyhx[fh]
-        p_yes = 1.0 / (1.0 + math.exp(-logit))
-        cpt[1, g, b, a, bp, fh] = p_yes
-        cpt[0, g, b, a, bp, fh] = 1.0 - p_yes
+FULL_PARENT_NODES = ("Glucose", "BMI", "Age", "BP", "FamilyHx")
+OBSERVED_ONLY_NODES = ("BMI", "Age", "BP")
+SUPPORTED_RISK_MODELS = ("full_bn", "observed_only_bn", "auto")
+
+NODES = {
+    "Glucose": FEATURE_BUCKET_LABELS["Glucose"],
+    "BMI": FEATURE_BUCKET_LABELS["BMI"],
+    "Age": FEATURE_BUCKET_LABELS["Age"],
+    "BP": FEATURE_BUCKET_LABELS["BP"],
+    "FamilyHx": FAMILY_HX_LABELS,
+    "T2DM": ["No", "Yes"],
+}
+
+DEFAULT_THRESHOLD_BASELINE = 0.40
+FULL_C_GRID = [0.25, 0.5, 1.0, 2.0, 4.0, 8.0]
+OBSERVED_C_GRID = [0.25, 0.5, 1.0, 2.0, 4.0, 8.0]
+
+
+@dataclass(frozen=True)
+class FullBNParameters:
+    cpt_t2dm: np.ndarray
+    priors: dict
+    bp_given_bmi: np.ndarray
+    validation_threshold: float
+    validation_metrics: dict
+    metadata: dict
+
+
+@dataclass(frozen=True)
+class ObservedOnlyParameters:
+    coef: np.ndarray
+    intercept: float
+    scaler_mean: np.ndarray
+    scaler_scale: np.ndarray
+    validation_threshold: float
+    validation_metrics: dict
+    feature_means: dict
+    metadata: dict
+
+
+def _pairwise_auc(y_true, y_score):
+    y_true = np.asarray(y_true, dtype=int)
+    y_score = np.asarray(y_score, dtype=float)
+    pos_scores = y_score[y_true == 1]
+    neg_scores = y_score[y_true == 0]
+    if pos_scores.size == 0 or neg_scores.size == 0:
+        return 0.0
+    wins = np.sum(pos_scores[:, None] > neg_scores[None, :])
+    ties = np.sum(pos_scores[:, None] == neg_scores[None, :])
+    total_pairs = pos_scores.size * neg_scores.size
+    return float((wins + 0.5 * ties) / total_pairs)
+
+
+def _candidate_thresholds(scores, baseline_threshold=DEFAULT_THRESHOLD_BASELINE):
+    candidates = {round(float(baseline_threshold), 6)}
+    for score in scores:
+        val = round(float(score), 6)
+        candidates.add(val)
+        candidates.add(round(max(0.0, float(score) - 1e-6), 6))
+    return sorted(candidates)
+
+
+def _select_threshold(y_true, y_prob, baseline_threshold=DEFAULT_THRESHOLD_BASELINE):
+    y_true = np.asarray(y_true, dtype=int)
+    y_prob = np.asarray(y_prob, dtype=float)
+    best = None
+    best_threshold = baseline_threshold
+    best_metrics = None
+    for threshold in _candidate_thresholds(y_prob, baseline_threshold=baseline_threshold):
+        pred = (y_prob >= threshold).astype(int)
+        tp = int(np.sum((pred == 1) & (y_true == 1)))
+        tn = int(np.sum((pred == 0) & (y_true == 0)))
+        fp = int(np.sum((pred == 1) & (y_true == 0)))
+        fn = int(np.sum((pred == 0) & (y_true == 1)))
+        sensitivity = tp / max(tp + fn, 1)
+        specificity = tn / max(tn + fp, 1)
+        balanced_accuracy = (sensitivity + specificity) / 2.0
+        objective = (-balanced_accuracy, -sensitivity, abs(float(threshold) - float(baseline_threshold)))
+        if best is None or objective < best:
+            best = objective
+            best_threshold = float(threshold)
+            best_metrics = {
+                "balanced_accuracy": round(float(balanced_accuracy), 4),
+                "sensitivity": round(float(sensitivity), 4),
+                "specificity": round(float(specificity), 4),
+                "accuracy": round(float((tp + tn) / max(len(y_true), 1)), 4),
+            }
+    return best_threshold, best_metrics or {}
+
+
+def _fit_discrete_bucket_model(train_df, validation_df, feature_names):
+    best = None
+    best_model = None
+    best_scores = None
+    for c_value in FULL_C_GRID:
+        model = Pipeline(
+            [
+                ("encoder", OneHotEncoder(handle_unknown="ignore")),
+                ("lr", LogisticRegression(max_iter=5000, solver="lbfgs", C=c_value, random_state=42)),
+            ]
+        )
+        model.fit(train_df[list(feature_names)], train_df["label"])
+        val_scores = model.predict_proba(validation_df[list(feature_names)])[:, 1]
+        auc = _pairwise_auc(validation_df["label"].to_numpy(dtype=int), val_scores)
+        brier = float(brier_score_loss(validation_df["label"], val_scores))
+        objective = (-auc, brier, abs(float(c_value) - 1.0))
+        if best is None or objective < best:
+            best = objective
+            best_model = model
+            best_scores = val_scores
+
+    threshold, threshold_metrics = _select_threshold(validation_df["label"], best_scores)
+    return best_model, np.asarray(best_scores, dtype=float), threshold, threshold_metrics
+
+
+def _fit_observed_continuous_model(train_df, validation_df):
+    best = None
+    best_model = None
+    best_scores = None
+    feature_names = ["BMI", "Age", "BloodPressure"]
+    for c_value in OBSERVED_C_GRID:
+        model = Pipeline(
+            [
+                ("scaler", StandardScaler()),
+                ("lr", LogisticRegression(max_iter=5000, solver="lbfgs", C=c_value, random_state=42)),
+            ]
+        )
+        model.fit(train_df[feature_names], train_df["label"])
+        val_scores = model.predict_proba(validation_df[feature_names])[:, 1]
+        auc = _pairwise_auc(validation_df["label"].to_numpy(dtype=int), val_scores)
+        brier = float(brier_score_loss(validation_df["label"], val_scores))
+        objective = (-auc, brier, abs(float(c_value) - 1.0))
+        if best is None or objective < best:
+            best = objective
+            best_model = model
+            best_scores = val_scores
+
+    threshold, threshold_metrics = _select_threshold(validation_df["label"], best_scores)
+    scaler = best_model.named_steps["scaler"]
+    lr = best_model.named_steps["lr"]
+    return (
+        scaler.mean_.astype(float),
+        scaler.scale_.astype(float),
+        lr.coef_[0].astype(float),
+        float(lr.intercept_[0]),
+        np.asarray(best_scores, dtype=float),
+        threshold,
+        threshold_metrics,
+        {name: float(train_df[name].mean()) for name in feature_names},
+    )
+
+
+def _smoothed_probs(series, n_states, laplace_alpha=1.0):
+    counts = np.bincount(series.to_numpy(dtype=int), minlength=n_states).astype(float)
+    counts += float(laplace_alpha)
+    return counts / counts.sum()
+
+
+def _estimate_bp_given_bmi(train_df, laplace_alpha=1.0):
+    table = np.zeros((feature_state_size("BP"), feature_state_size("BMI")), dtype=float)
+    for bmi_bucket in range(feature_state_size("BMI")):
+        subset = train_df[train_df["BMIBucket"] == bmi_bucket]
+        counts = np.bincount(subset["BPBucket"].to_numpy(dtype=int), minlength=feature_state_size("BP")).astype(float)
+        counts += float(laplace_alpha)
+        table[:, bmi_bucket] = counts / counts.sum()
+    return table
+
+
+def _build_full_cpt(model):
+    feature_order = list(model.named_steps["encoder"].feature_names_in_)
+    rows = []
+    for g, bmi_bucket, age_bucket, bp_bucket, family_hx in product(
+        range(feature_state_size("Glucose")),
+        range(feature_state_size("BMI")),
+        range(feature_state_size("Age")),
+        range(feature_state_size("BP")),
+        range(feature_state_size("FamilyHx")),
+    ):
+        rows.append({"Glucose": g, "BMI": bmi_bucket, "Age": age_bucket, "BP": bp_bucket, "FamilyHx": family_hx})
+
+    df = pd.DataFrame(rows)
+    probs = model.predict_proba(df[feature_order])[:, 1]
+    cpt = np.zeros(
+        (
+            feature_state_size("Glucose"),
+            feature_state_size("BMI"),
+            feature_state_size("Age"),
+            feature_state_size("BP"),
+            feature_state_size("FamilyHx"),
+        ),
+        dtype=float,
+    )
+    for idx, row in enumerate(rows):
+        combo = (row["Glucose"], row["BMI"], row["Age"], row["BP"], row["FamilyHx"])
+        cpt[combo] = float(probs[idx])
     return cpt
 
 
-CPT_T2DM = build_t2dm_cpt()
+@lru_cache(maxsize=1)
+def _load_fitted_risk_models():
+    splits = split_pima_train_validation_holdout()
+    train_df = splits["train"]
+    validation_df = splits["validation"]
+
+    full_features = ["GlucoseBucket", "BMIBucket", "AgeBucket", "BPBucket", "FamilyHxProxy"]
+    full_train = train_df.rename(
+        columns={
+            "GlucoseBucket": "Glucose",
+            "BMIBucket": "BMI",
+            "AgeBucket": "Age",
+            "BPBucket": "BP",
+            "FamilyHxProxy": "FamilyHx",
+        }
+    )
+    full_validation = validation_df.rename(
+        columns={
+            "GlucoseBucket": "Glucose",
+            "BMIBucket": "BMI",
+            "AgeBucket": "Age",
+            "BPBucket": "BP",
+            "FamilyHxProxy": "FamilyHx",
+        }
+    )
+    full_model, full_val_scores, full_threshold, full_threshold_metrics = _fit_discrete_bucket_model(full_train, full_validation, FULL_PARENT_NODES)
+    full_cpt = _build_full_cpt(full_model)
+    full_priors = {
+        "Glucose": _smoothed_probs(train_df["GlucoseBucket"], feature_state_size("Glucose")),
+        "BMI": _smoothed_probs(train_df["BMIBucket"], feature_state_size("BMI")),
+        "Age": _smoothed_probs(train_df["AgeBucket"], feature_state_size("Age")),
+        "FamilyHx": _smoothed_probs(train_df["FamilyHxProxy"], feature_state_size("FamilyHx")),
+    }
+    bp_given_bmi = _estimate_bp_given_bmi(train_df)
+    full_params = FullBNParameters(
+        cpt_t2dm=full_cpt,
+        priors=full_priors,
+        bp_given_bmi=bp_given_bmi,
+        validation_threshold=float(full_threshold),
+        validation_metrics={
+            "auc": round(float(_pairwise_auc(validation_df["label"], full_val_scores)), 4),
+            "brier": round(float(brier_score_loss(validation_df["label"], full_val_scores)), 4),
+            "selected_threshold": round(float(full_threshold), 6),
+            **full_threshold_metrics,
+        },
+        metadata={
+            "variant_type": "fitted_discrete_bn",
+            "feature_set": list(FULL_PARENT_NODES),
+            "training_rows": int(len(train_df)),
+            "validation_rows": int(len(validation_df)),
+            "cpt_shape": list(full_cpt.shape),
+        },
+    )
+
+    scaler_mean, scaler_scale, coef, intercept, observed_val_scores, observed_threshold, observed_threshold_metrics, feature_means = _fit_observed_continuous_model(train_df, validation_df)
+    observed_params = ObservedOnlyParameters(
+        coef=coef,
+        intercept=intercept,
+        scaler_mean=scaler_mean,
+        scaler_scale=scaler_scale,
+        validation_threshold=float(observed_threshold),
+        validation_metrics={
+            "auc": round(float(_pairwise_auc(validation_df["label"], observed_val_scores)), 4),
+            "brier": round(float(brier_score_loss(validation_df["label"], observed_val_scores)), 4),
+            "selected_threshold": round(float(observed_threshold), 6),
+            **observed_threshold_metrics,
+        },
+        feature_means=feature_means,
+        metadata={
+            "variant_type": "observed_only_continuous_logistic",
+            "feature_set": list(OBSERVED_ONLY_NODES),
+            "training_rows": int(len(train_df)),
+            "validation_rows": int(len(validation_df)),
+        },
+    )
+
+    return {"full_bn": full_params, "observed_only_bn": observed_params}
 
 
 class BayesianNetwork:
-    def __init__(self):
-        self.cpt_t2dm = CPT_T2DM
-        self.cpt_bp_bmi = CPT_BP_given_BMI
-        self.priors = PRIORS
+    def __init__(self, risk_model="auto"):
+        if risk_model not in SUPPORTED_RISK_MODELS:
+            raise ValueError(f"Unsupported risk model: {risk_model}")
+        self.risk_model = risk_model
+        self.fitted_models = _load_fitted_risk_models()
 
     def discretise(self, glucose=None, bmi=None, age=None, bp_diastolic=None, family_hx=None):
         evidence = {}
         if glucose is not None:
-            evidence["Glucose"] = 0 if glucose < 100 else (1 if glucose < 126 else 2)
+            evidence["Glucose"] = bucket_glucose(float(glucose))
+            evidence["_raw_glucose"] = float(glucose)
         if bmi is not None:
-            evidence["BMI"] = 0 if bmi < 25 else (1 if bmi < 30 else 2)
+            evidence["BMI"] = bucket_bmi(float(bmi))
+            evidence["_raw_bmi"] = float(bmi)
         if age is not None:
-            evidence["Age"] = 0 if age < 40 else (1 if age < 60 else 2)
+            evidence["Age"] = bucket_age(float(age))
+            evidence["_raw_age"] = float(age)
         if bp_diastolic is not None:
-            evidence["BP"] = 0 if bp_diastolic < 80 else (1 if bp_diastolic < 90 else 2)
+            evidence["BP"] = bucket_bp(float(bp_diastolic))
+            evidence["_raw_bp"] = float(bp_diastolic)
         if family_hx is not None:
             evidence["FamilyHx"] = 1 if family_hx else 0
+            evidence["_raw_family_hx"] = 1 if family_hx else 0
         return evidence
 
-    def infer(self, evidence: dict, compute_drivers: bool = True) -> dict:
-        parent_nodes = ["Glucose", "BMI", "Age", "BP", "FamilyHx"]
-        observed_nodes = set(evidence.keys())
-        hidden_nodes = [n for n in parent_nodes if n not in observed_nodes]
-        sizes = {"Glucose": 3, "BMI": 3, "Age": 3, "BP": 3, "FamilyHx": 2}
+    def get_validation_threshold(self, model_variant):
+        return float(self.fitted_models[model_variant].validation_threshold)
+
+    def get_threshold_table(self):
+        return {variant: round(self.get_validation_threshold(variant), 6) for variant in ("full_bn", "observed_only_bn")}
+
+    def get_model_registry(self):
+        registry = {}
+        for variant, model in self.fitted_models.items():
+            registry[variant] = {
+                "validation_threshold": round(float(model.validation_threshold), 6),
+                "validation_metrics": model.validation_metrics,
+                **model.metadata,
+            }
+        return registry
+
+    def _resolve_variant(self, evidence, override=None):
+        if override in {"full_bn", "observed_only_bn"}:
+            return override
+        if self.risk_model in {"full_bn", "observed_only_bn"}:
+            return self.risk_model
+
+        has_glucose = "Glucose" in evidence
+        has_family_hx = "FamilyHx" in evidence
+        has_observed_only_features = all(node in evidence for node in OBSERVED_ONLY_NODES)
+        if has_glucose and has_family_hx:
+            return "full_bn"
+        if has_observed_only_features:
+            return "observed_only_bn"
+        return "full_bn"
+
+    def _infer_full_bn(self, evidence):
+        model = self.fitted_models["full_bn"]
+        hidden_nodes = [node for node in FULL_PARENT_NODES if node not in evidence]
+        sizes = {feature: feature_state_size(feature) for feature in FULL_PARENT_NODES}
 
         p_yes_total = 0.0
         p_no_total = 0.0
-
-        for hidden_vals in product(*[range(sizes[n]) for n in hidden_nodes]):
-            hidden_evidence = dict(zip(hidden_nodes, hidden_vals))
+        for hidden_values in product(*[range(sizes[node]) for node in hidden_nodes]):
+            hidden_evidence = dict(zip(hidden_nodes, hidden_values))
             full = {**evidence, **hidden_evidence}
 
             weight = 1.0
-            for node in hidden_nodes:
-                if node == "BP":
-                    bmi_idx = full.get("BMI", 1)
-                    weight *= self.cpt_bp_bmi[full["BP"], bmi_idx]
-                else:
-                    weight *= self.priors[node][full[node]]
+            if "BMI" not in evidence:
+                weight *= model.priors["BMI"][full["BMI"]]
+            if "Age" not in evidence:
+                weight *= model.priors["Age"][full["Age"]]
+            if "Glucose" not in evidence:
+                weight *= model.priors["Glucose"][full["Glucose"]]
+            if "FamilyHx" not in evidence:
+                weight *= model.priors["FamilyHx"][full["FamilyHx"]]
+            if "BP" not in evidence:
+                weight *= model.bp_given_bmi[full["BP"], full["BMI"]]
+            else:
+                weight *= model.bp_given_bmi[full["BP"], full["BMI"]]
 
-            if "BP" in observed_nodes:
-                bmi_idx = full.get("BMI", 1)
-                weight *= self.cpt_bp_bmi[full["BP"], bmi_idx]
-
-            g = full.get("Glucose", 1)
-            b = full.get("BMI", 1)
-            a = full.get("Age", 0)
-            bp = full.get("BP", 0)
-            fh = full.get("FamilyHx", 0)
-
-            p_yes_total += weight * self.cpt_t2dm[1, g, b, a, bp, fh]
-            p_no_total += weight * self.cpt_t2dm[0, g, b, a, bp, fh]
+            p_yes = model.cpt_t2dm[full["Glucose"], full["BMI"], full["Age"], full["BP"], full["FamilyHx"]]
+            p_yes_total += weight * p_yes
+            p_no_total += weight * (1.0 - p_yes)
 
         total = p_yes_total + p_no_total
-        if total == 0:
-            return {"p_yes": 0.35, "p_no": 0.65, "top_drivers": [], "confidence": "Low"}
+        if total <= 0:
+            return 0.35
+        return float(p_yes_total / total)
 
-        p_yes = p_yes_total / total
+    def _extract_observed_feature(self, evidence, feature_name):
+        raw_key = f"_raw_{feature_name.lower()}"
+        if raw_key in evidence:
+            return float(evidence[raw_key])
+        if feature_name in evidence:
+            return representative_value(feature_name, int(evidence[feature_name]))
+        if feature_name == "BP" and "HighBP" in evidence:
+            return float(HIGHBP_TO_DIASTOLIC_PROXY[int(evidence["HighBP"])])
+        return None
+
+    def _infer_observed_only(self, evidence):
+        model = self.fitted_models["observed_only_bn"]
+        bmi_value = self._extract_observed_feature(evidence, "BMI")
+        age_value = self._extract_observed_feature(evidence, "Age")
+        bp_value = self._extract_observed_feature(evidence, "BP")
+
+        x = np.array(
+            [
+                [
+                    float(model.feature_means["BMI"] if bmi_value is None else bmi_value),
+                    float(model.feature_means["Age"] if age_value is None else age_value),
+                    float(model.feature_means["BloodPressure"] if bp_value is None else bp_value),
+                ]
+            ],
+            dtype=float,
+        )
+        x_scaled = (x - model.scaler_mean) / np.maximum(model.scaler_scale, 1e-6)
+        logit = float((x_scaled @ model.coef.reshape(-1, 1) + model.intercept).ravel()[0])
+        return float(1.0 / (1.0 + np.exp(-logit)))
+
+    def infer(self, evidence: dict, compute_drivers: bool = True, model_variant=None) -> dict:
+        bucket_evidence = {key: value for key, value in evidence.items() if not key.startswith("_")}
+        selected_variant = self._resolve_variant(bucket_evidence, override=model_variant)
+        if selected_variant == "observed_only_bn":
+            p_yes = self._infer_observed_only(evidence)
+            relevant_nodes = OBSERVED_ONLY_NODES
+        else:
+            p_yes = self._infer_full_bn(bucket_evidence)
+            relevant_nodes = FULL_PARENT_NODES
+
         p_no = 1.0 - p_yes
-
-        top_drivers = self._compute_drivers(evidence, p_yes) if compute_drivers else []
-        n_obs = len(observed_nodes)
-        confidence = "High" if n_obs >= 4 else ("Medium" if n_obs >= 2 else "Low")
+        top_drivers = self._compute_drivers(evidence, p_yes, selected_variant) if compute_drivers else []
+        observed_count = sum(1 for node in relevant_nodes if node in bucket_evidence)
+        if selected_variant == "observed_only_bn":
+            confidence = "High" if observed_count == 3 else ("Medium" if observed_count >= 2 else "Low")
+        else:
+            confidence = "High" if observed_count >= 4 else ("Medium" if observed_count >= 2 else "Low")
 
         return {
-            "p_yes": round(p_yes, 4),
-            "p_no": round(p_no, 4),
+            "p_yes": round(float(p_yes), 4),
+            "p_no": round(float(p_no), 4),
             "top_drivers": top_drivers,
             "confidence": confidence,
+            "model_variant": selected_variant,
         }
 
-    def _compute_drivers(self, evidence: dict, baseline_p: float) -> list:
-        low_risk = {"Glucose": 0, "BMI": 0, "Age": 0, "BP": 0, "FamilyHx": 0}
+    def _compute_drivers(self, evidence: dict, baseline_p: float, selected_variant: str) -> list:
+        relevant_nodes = OBSERVED_ONLY_NODES if selected_variant == "observed_only_bn" else FULL_PARENT_NODES
         label_map = {
-            "Glucose": ["Low glucose", "Normal glucose", "High glucose"],
-            "BMI": ["Normal BMI", "Overweight BMI", "Obese BMI"],
-            "Age": ["Young age", "Middle age", "Senior age"],
-            "BP": ["Normal BP", "Elevated BP", "High BP"],
+            "Glucose": [f"{label} glucose" for label in FEATURE_BUCKET_LABELS["Glucose"]],
+            "BMI": [f"{label} BMI" for label in FEATURE_BUCKET_LABELS["BMI"]],
+            "Age": [f"{label} age" for label in FEATURE_BUCKET_LABELS["Age"]],
+            "BP": [f"{label} BP" for label in FEATURE_BUCKET_LABELS["BP"]],
             "FamilyHx": ["No family history", "Positive family history"],
         }
+
         drivers = []
-        for node, val in evidence.items():
-            cf = {**evidence, node: low_risk[node]}
-            cf_p = self.infer(cf, compute_drivers=False)["p_yes"]
-            impact = baseline_p - cf_p
+        for node in relevant_nodes:
+            if node not in evidence:
+                continue
+            counterfactual = dict(evidence)
+            counterfactual[node] = 0
+            raw_key = f"_raw_{node.lower()}"
+            if raw_key in counterfactual and node != "FamilyHx":
+                counterfactual[raw_key] = low_risk_raw_value(node)
+            if node == "FamilyHx":
+                counterfactual["_raw_family_hx"] = 0
+            cf_p = self.infer(counterfactual, compute_drivers=False, model_variant=selected_variant)["p_yes"]
+            impact = float(baseline_p) - float(cf_p)
             if impact > 0.005:
                 drivers.append(
                     {
-                        "feature": label_map[node][val],
-                        "impact": round(impact, 4),
+                        "feature": label_map[node][int(evidence[node])],
+                        "impact": round(float(impact), 4),
                         "direction": "increases risk",
                     }
                 )
-        drivers.sort(key=lambda x: x["impact"], reverse=True)
+        drivers.sort(key=lambda item: item["impact"], reverse=True)
         return drivers[:3]
-
