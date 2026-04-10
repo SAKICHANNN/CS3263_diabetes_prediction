@@ -43,6 +43,8 @@ THRESHOLD_AGGREGATION_CANDIDATES = (
     ("q75", 0.75),
     ("q90", 0.90),
 )
+FAIRNESS_BOOTSTRAP_RESAMPLES = 2000
+FAIRNESS_PERMUTATION_DRAWS = 500
 
 
 def _fallback_demo_cases():
@@ -192,6 +194,76 @@ def _summary_stats(values):
         "q975": round(float(np.quantile(arr, 0.975)), 4),
         "min": round(float(np.min(arr)), 4),
         "max": round(float(np.max(arr)), 4),
+    }
+
+
+def _bootstrap_mean_ci(values, n_resamples=FAIRNESS_BOOTSTRAP_RESAMPLES, seed=1234):
+    arr = np.asarray(values, dtype=float)
+    if arr.size == 0:
+        return {"mean": 0.0, "ci_lower": 0.0, "ci_upper": 0.0, "resamples": int(n_resamples)}
+    rng = np.random.default_rng(seed)
+    boot_means = []
+    for _ in range(int(n_resamples)):
+        idx = rng.integers(0, arr.size, size=arr.size)
+        boot_means.append(float(np.mean(arr[idx])))
+    return {
+        "mean": round(float(np.mean(arr)), 4),
+        "ci_lower": round(float(np.quantile(boot_means, 0.025)), 4),
+        "ci_upper": round(float(np.quantile(boot_means, 0.975)), 4),
+        "resamples": int(n_resamples),
+        "method": "percentile_bootstrap",
+    }
+
+
+def _permutation_test_mean_disparity(final_score_payloads, thresholds, n_permutations=FAIRNESS_PERMUTATION_DRAWS, seed=20260410):
+    group_names = list(final_score_payloads[0].keys())
+
+    prepared = []
+    observed_disparities = []
+    for payload in final_score_payloads:
+        probs = []
+        labels = []
+        group_idx = []
+        for idx, group_name in enumerate(group_names):
+            rows = payload[group_name]
+            probs.extend(float(prob) for prob, _ in rows)
+            labels.extend(int(true) for _, true in rows)
+            group_idx.extend([idx] * len(rows))
+        probs_arr = np.asarray(probs, dtype=float)
+        labels_arr = np.asarray(labels, dtype=int)
+        group_idx_arr = np.asarray(group_idx, dtype=int)
+        prepared.append((probs_arr, labels_arr, group_idx_arr))
+        observed_disparities.append(float(_evaluate_scored_groups(payload, thresholds)["fnr_disparity"]))
+
+    observed_stat = float(np.mean(observed_disparities))
+    rng = np.random.default_rng(seed)
+    permuted_stats = []
+    for _ in range(int(n_permutations)):
+        seed_disparities = []
+        for probs_arr, labels_arr, group_idx_arr in prepared:
+            perm_group_idx = rng.permutation(group_idx_arr)
+            group_fnrs = []
+            for idx, group_name in enumerate(group_names):
+                mask = perm_group_idx == idx
+                group_probs = probs_arr[mask]
+                group_labels = labels_arr[mask]
+                preds = (group_probs >= float(thresholds[group_name])).astype(int)
+                tp = int(np.sum((preds == 1) & (group_labels == 1)))
+                fn = int(np.sum((preds == 0) & (group_labels == 1)))
+                group_fnrs.append(fn / max(tp + fn, 1))
+            seed_disparities.append(max(group_fnrs) - min(group_fnrs))
+        permuted_stats.append(float(np.mean(seed_disparities)))
+
+    p_value = (1.0 + sum(stat <= observed_stat for stat in permuted_stats)) / float(1 + int(n_permutations))
+    return {
+        "test": "group_label_permutation_test",
+        "null_hypothesis": "Conditional on scores and labels, subgroup assignment is exchangeable with respect to the mean final-audit FNR disparity statistic.",
+        "alternative": "less",
+        "interpretation": "Small p-values indicate the observed mean final-audit disparity is lower than would typically arise under random subgroup reassignment with the same group sizes.",
+        "observed_statistic": round(observed_stat, 4),
+        "p_value": round(float(p_value), 4),
+        "permutations": int(n_permutations),
+        "permuted_statistic_summary": _summary_stats(permuted_stats),
     }
 
 
@@ -1015,6 +1087,7 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
 
         final_seed_evals = _evaluate_thresholds_over_seed_payloads(selected_candidate["thresholds"], "final_scores")
         selection_seed_evals = _evaluate_thresholds_over_seed_payloads(selected_candidate["thresholds"], "selection_scores")
+        final_score_payloads = [run["audit_payload"]["final_scores"] for run in seed_runs]
 
         disparity_vals = [float(run["fnr_disparity"]) for run in final_seed_evals]
         overall_bal_vals = [float(run["overall"]["balanced_accuracy"]) for run in final_seed_evals]
@@ -1053,6 +1126,17 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
         }
         disparity_summary = _summary_stats(disparity_vals)
         selection_summary = _summary_stats(selection_disparities)
+        bootstrap_inference = {
+            "final_audit_mean_fnr_disparity": _bootstrap_mean_ci(disparity_vals, seed=base_seed + 7000),
+            "selection_audit_mean_fnr_disparity": _bootstrap_mean_ci(selection_disparities, seed=base_seed + 7001),
+            "final_audit_mean_balanced_accuracy": _bootstrap_mean_ci(overall_bal_vals, seed=base_seed + 7002),
+        }
+        permutation_test = _permutation_test_mean_disparity(
+            final_score_payloads,
+            selected_candidate["thresholds"],
+            n_permutations=FAIRNESS_PERMUTATION_DRAWS,
+            seed=base_seed + 9000,
+        )
         aggregate = {
             "groups": aggregate_groups,
             "group_intervals": group_intervals,
@@ -1095,6 +1179,10 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
                     }
                     for record in candidate_records
                 ],
+            },
+            "statistical_inference": {
+                "bootstrap": bootstrap_inference,
+                "permutation_test": permutation_test,
             },
             "final_audit_design": {
                 "sample_design_label": "seed_aggregated_untouched_balanced_case_control_final_audit",

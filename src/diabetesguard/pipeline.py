@@ -197,6 +197,14 @@ def run_full_pipeline(verbose=True, fairness_mode="observed_only_equalized_fnr",
                 print(f"  Selection audit mean disparity: {fairness['selection_audit_result']['fnr_disparity']:.1%}")
             else:
                 print(f"  Selection audit disparity: {fairness['selection_audit_result']['fnr_disparity']:.1%}")
+        if "statistical_inference" in fairness:
+            bootstrap = fairness["statistical_inference"].get("bootstrap", {})
+            if "final_audit_mean_fnr_disparity" in bootstrap:
+                ci = bootstrap["final_audit_mean_fnr_disparity"]
+                print(f"  Bootstrap CI (mean disparity): {ci['ci_lower']:.1%} - {ci['ci_upper']:.1%}")
+            perm = fairness["statistical_inference"].get("permutation_test")
+            if perm:
+                print(f"  Permutation test p-value: {perm['p_value']:.4f}")
         if "mi_summary" in fairness:
             dsum = fairness["mi_summary"]["fnr_disparity"]
             print(f"  MI disparity interval (2.5%-97.5%): {dsum['q025']:.1%} - {dsum['q975']:.1%}")
