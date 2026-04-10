@@ -80,6 +80,8 @@ def _load_pima_holdout_cases():
         "evaluation_role": "internal_holdout",
         "independent": False,
         "split_protocol": "train_validation_holdout_case_control",
+        "sample_design": "balanced_case_control_holdout",
+        "prevalence_representative": False,
         "note": "Internal holdout is disjoint from the Pima train and validation splits used for parameter fitting and threshold selection.",
     }
 
@@ -110,9 +112,12 @@ def _load_mustafa_external_cases(n_pos=60, n_neg=60, seed=99):
         "dataset": "Mustafa_iammustafatz",
         "evaluation_role": "external_validation",
         "independent": True,
+        "sample_design": "balanced_case_control_external_subsample",
+        "prevalence_representative": False,
         "features_used": ["BMI", "Age", "BloodPressure(hypertension proxy)"],
         "features_missing": ["Glucose", "FamilyHx"],
-        "note": "Primary evaluation uses the external Mustafa dataset to avoid reporting main performance on the same source used for fitting the risk models.",
+        "note": "Primary evaluation uses a balanced external Mustafa case-control subsample to avoid reporting main performance on the same source used for fitting the risk models.",
+        "metric_caveat": "AUC, PR-AUC, and Brier are the most transportable summary metrics here. Accuracy, PPV, and class-conditional rates are computed on a balanced audit sample and should not be interpreted as deployment-prevalence performance.",
     }
 
 
@@ -220,11 +225,11 @@ def _bootstrap_mean_ci(values, n_resamples=FAIRNESS_BOOTSTRAP_RESAMPLES, seed=12
     }
 
 
-def _permutation_test_mean_disparity(final_score_payloads, thresholds, n_permutations=FAIRNESS_PERMUTATION_DRAWS, seed=20260410):
+def _permutation_test_composite_fairness(final_score_payloads, thresholds, n_permutations=FAIRNESS_PERMUTATION_DRAWS, seed=20260410):
     group_names = list(final_score_payloads[0].keys())
 
     prepared = []
-    observed_disparities = []
+    observed_stats = []
     for payload in final_score_payloads:
         probs = []
         labels = []
@@ -238,37 +243,43 @@ def _permutation_test_mean_disparity(final_score_payloads, thresholds, n_permuta
         labels_arr = np.asarray(labels, dtype=int)
         group_idx_arr = np.asarray(group_idx, dtype=int)
         prepared.append((probs_arr, labels_arr, group_idx_arr))
-        observed_disparities.append(float(_evaluate_scored_groups(payload, thresholds)["fnr_disparity"]))
+        eval_result = _evaluate_scored_groups(payload, thresholds)
+        observed_stats.append(float(max(eval_result["fnr_disparity"], eval_result["fpr_disparity"])))
 
-    observed_stat = float(np.mean(observed_disparities))
+    observed_stat = float(np.mean(observed_stats))
     rng = np.random.default_rng(seed)
     permuted_stats = []
     for _ in range(int(n_permutations)):
-        seed_disparities = []
+        seed_stats = []
         for probs_arr, labels_arr, group_idx_arr in prepared:
             perm_group_idx = rng.permutation(group_idx_arr)
             group_fnrs = []
+            group_fprs = []
             for idx, group_name in enumerate(group_names):
                 mask = perm_group_idx == idx
                 group_probs = probs_arr[mask]
                 group_labels = labels_arr[mask]
                 preds = (group_probs >= float(thresholds[group_name])).astype(int)
                 tp = int(np.sum((preds == 1) & (group_labels == 1)))
+                tn = int(np.sum((preds == 0) & (group_labels == 0)))
+                fp = int(np.sum((preds == 1) & (group_labels == 0)))
                 fn = int(np.sum((preds == 0) & (group_labels == 1)))
                 group_fnrs.append(fn / max(tp + fn, 1))
-            seed_disparities.append(max(group_fnrs) - min(group_fnrs))
-        permuted_stats.append(float(np.mean(seed_disparities)))
+                group_fprs.append(fp / max(tn + fp, 1))
+            seed_stats.append(max(max(group_fnrs) - min(group_fnrs), max(group_fprs) - min(group_fprs)))
+        permuted_stats.append(float(np.mean(seed_stats)))
 
     p_value = (1.0 + sum(stat <= observed_stat for stat in permuted_stats)) / float(1 + int(n_permutations))
     return {
-        "test": "group_label_permutation_test",
-        "null_hypothesis": "Conditional on scores and labels, subgroup assignment is exchangeable with respect to the mean final-audit FNR disparity statistic.",
+        "test": "group_label_permutation_test_composite_disparity",
+        "null_hypothesis": "Conditional on scores and labels, subgroup assignment is exchangeable with respect to the mean final-audit composite disparity statistic max(FNR disparity, FPR disparity).",
         "alternative": "less",
-        "interpretation": "Small p-values indicate the observed mean final-audit disparity is lower than would typically arise under random subgroup reassignment with the same group sizes.",
+        "interpretation": "Small p-values indicate the observed mean final-audit composite disparity is lower than would typically arise under random subgroup reassignment with the same group sizes. Coverage guardrails remain deterministic deployment preconditions rather than permutation-tested quantities.",
         "observed_statistic": round(observed_stat, 4),
         "p_value": round(float(p_value), 4),
         "permutations": int(n_permutations),
         "permuted_statistic_summary": _summary_stats(permuted_stats),
+        "claim_alignment": "Aligned to the dual FNR/FPR disparity claim; coverage guardrails are reported separately as non-randomization deployment conditions.",
     }
 
 
@@ -1392,7 +1403,7 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
             "selection_audit_mean_fpr_disparity": _bootstrap_mean_ci(selection_fpr_disparities, seed=base_seed + 7004),
             "final_audit_mean_balanced_accuracy": _bootstrap_mean_ci(overall_bal_vals, seed=base_seed + 7002),
         }
-        permutation_test = _permutation_test_mean_disparity(
+        permutation_test = _permutation_test_composite_fairness(
             final_score_payloads,
             selected_candidate["thresholds"],
             n_permutations=FAIRNESS_PERMUTATION_DRAWS,
@@ -1631,7 +1642,7 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
 def evaluate_ood_mustafa(bn, mustafa_path=MUSTAFA_PATH):
     if not os.path.exists(mustafa_path):
         return {"error": "Mustafa dataset not found", "path": mustafa_path}
-    cases, _ = _load_mustafa_external_cases()
+    cases, meta = _load_mustafa_external_cases()
     metrics = evaluate_bn(bn, cases)
     return {
         "dataset": "Mustafa_iammustafatz",
@@ -1651,5 +1662,12 @@ def evaluate_ood_mustafa(bn, mustafa_path=MUSTAFA_PATH):
         "model_variant": metrics["model_variant"],
         "selected_threshold": metrics.get("selected_threshold", metrics["validation_selected_thresholds"]),
         "unique_score_count": metrics["unique_score_count"],
+        "sample_design": meta.get("sample_design"),
+        "prevalence_representative": meta.get("prevalence_representative"),
+        "metric_interpretation": {
+            "recommended_primary_metrics": ["auc", "pr_auc", "brier", "coverage_adjusted_metrics"],
+            "prevalence_sensitive_metrics_caveat": meta.get("metric_caveat"),
+            "thresholded_metrics_context": "balanced_case_control_audit_sample",
+        },
         "note": "Observed-only external validation uses the fitted observed-only risk model and does not impute Glucose or FamilyHx.",
     }

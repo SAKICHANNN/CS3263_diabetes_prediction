@@ -17,11 +17,15 @@ from .mdp import ACTION_NAMES, GAMMA, build_transitions_rewards, encode_state, e
 from .paths import MUSTAFA_PATH, OUTPUTS_DIR, RESULTS_PATH
 
 
-def build_validation_policy_metadata(metrics_block, scope="primary_validation"):
+def build_validation_policy_metadata(metrics_block, scope="primary_validation", reference_role="requested_runtime_path"):
     note = (
         "Validation metrics use thresholds selected on the disjoint Pima validation split and should not be conflated with BRFSS fairness-policy thresholds. External Mustafa validation reflects the partial-observation deployment path rather than the complete-evidence BN path."
         if scope == "primary_validation"
-        else "Internal holdout metrics use thresholds selected on the disjoint Pima validation split and serve as the closest evaluation of the complete-evidence BN diagnostic path, separately from BRFSS fairness-policy thresholds."
+        else (
+            "Internal holdout metrics use thresholds selected on the disjoint Pima validation split and reflect the currently requested runtime path on the Pima holdout, separately from BRFSS fairness-policy thresholds."
+            if reference_role != "complete_evidence_reference"
+            else "Internal holdout metrics use thresholds selected on the disjoint Pima validation split and serve as the fixed complete-evidence BN reference, separately from BRFSS fairness-policy thresholds."
+        )
     )
     thresholds = metrics_block.get("validation_selected_thresholds", {})
     return {
@@ -29,6 +33,42 @@ def build_validation_policy_metadata(metrics_block, scope="primary_validation"):
         "thresholds": thresholds,
         "model_variant": metrics_block.get("model_variant"),
         "scope": scope,
+        "reference_role": reference_role,
+        "note": note,
+    }
+
+
+def build_metric_interpretation(evaluation_info, metrics_block):
+    interpretation = {
+        "sample_design": evaluation_info.get("sample_design"),
+        "prevalence_representative": evaluation_info.get("prevalence_representative"),
+        "recommended_primary_metrics": ["auc", "pr_auc", "brier", "coverage_adjusted_metrics"],
+    }
+    if evaluation_info.get("prevalence_representative") is False:
+        interpretation["prevalence_sensitive_metrics_caveat"] = evaluation_info.get(
+            "metric_caveat",
+            "Accuracy, PPV, and related thresholded rates are computed on a balanced audit sample and should not be read as deployment-prevalence performance.",
+        )
+        interpretation["thresholded_metrics_context"] = "balanced_case_control_audit_sample"
+    else:
+        interpretation["thresholded_metrics_context"] = "evaluation_sample"
+    if metrics_block.get("coverage_metrics"):
+        interpretation["coverage_note"] = metrics_block["coverage_metrics"].get("note")
+    return interpretation
+
+
+def build_evaluation_alignment(risk_model):
+    if risk_model == "full_bn":
+        note = "Both the primary evaluation and the internal holdout are forced onto the complete-evidence BN path. External Mustafa results still reflect a partial-observation feature set, but the runtime path is explicitly overridden to full_bn for analysis."
+    elif risk_model == "observed_only_bn":
+        note = "The requested observed_only_bn override forces both the primary evaluation and the internal holdout onto the observed-only fallback path. A separate internal_complete_evidence_metrics block is exported as the actual complete-evidence BN reference."
+    else:
+        note = "The complete-evidence BN path is represented by internal_complete_evidence_metrics, while the external Mustafa validation measures the partial-observation deployment/fallback pathway because glucose and family-history are unavailable there."
+    return {
+        "requested_risk_model": risk_model,
+        "primary_complete_evidence_reference": "internal_complete_evidence_metrics",
+        "requested_model_internal_reference": "internal_holdout_metrics",
+        "external_partial_observation_reference": "metrics",
         "note": note,
     }
 
@@ -96,12 +136,31 @@ def run_full_pipeline(
         print("[Evaluation] BN Performance on Primary Validation Set")
         print("-" * 65)
     bn = BayesianNetwork(risk_model=risk_model)
+    complete_reference_bn = BayesianNetwork(risk_model="full_bn")
     metrics = evaluate_bn(bn, PRIMARY_EVAL_CASES)
     metrics["evaluation_info"] = PRIMARY_EVAL_INFO
     metrics["classification_policy"] = build_validation_policy_metadata(metrics, scope="primary_validation")
+    metrics["metric_interpretation"] = build_metric_interpretation(PRIMARY_EVAL_INFO, metrics)
     internal_metrics = evaluate_bn(bn, PIMA_HOLDOUT_CASES)
     internal_metrics["evaluation_info"] = PIMA_HOLDOUT_INFO
-    internal_metrics["classification_policy"] = build_validation_policy_metadata(internal_metrics, scope="internal_holdout")
+    internal_metrics["classification_policy"] = build_validation_policy_metadata(
+        internal_metrics,
+        scope="internal_holdout",
+        reference_role="requested_runtime_path",
+    )
+    internal_metrics["metric_interpretation"] = build_metric_interpretation(PIMA_HOLDOUT_INFO, internal_metrics)
+    internal_complete_metrics = evaluate_bn(complete_reference_bn, PIMA_HOLDOUT_CASES)
+    internal_complete_metrics["evaluation_info"] = {
+        **PIMA_HOLDOUT_INFO,
+        "evaluation_role": "internal_complete_evidence_reference",
+        "note": "This block is the fixed complete-evidence BN reference, independent of any explicit risk-model override used for the main run.",
+    }
+    internal_complete_metrics["classification_policy"] = build_validation_policy_metadata(
+        internal_complete_metrics,
+        scope="internal_holdout",
+        reference_role="complete_evidence_reference",
+    )
+    internal_complete_metrics["metric_interpretation"] = build_metric_interpretation(internal_complete_metrics["evaluation_info"], internal_complete_metrics)
 
     if verbose:
         print(f"  Dataset: {PRIMARY_EVAL_INFO['dataset']}")
@@ -109,10 +168,14 @@ def run_full_pipeline(
         print(f"  Indep.:  {'Yes' if PRIMARY_EVAL_INFO['independent'] else 'No'}")
         if "note" in PRIMARY_EVAL_INFO:
             print(f"  Note:    {PRIMARY_EVAL_INFO['note']}")
-        print("  Eval alignment: external metrics below reflect the partial-observation deployment path; the complete-evidence BN path is best represented by the internal holdout summary.")
+        print(f"  Eval alignment: {build_evaluation_alignment(risk_model)['note']}")
         print(f"  Risk model request: {risk_model}")
+        if risk_model != "auto":
+            print("  Warning: explicit risk-model selection bypasses the default auto abstention/route-selection safety policy.")
         print(f"  Model variant used: {metrics['model_variant']}")
         print(f"  Thresholds: {metrics['validation_selected_thresholds']}")
+        if metrics.get("metric_interpretation", {}).get("prevalence_sensitive_metrics_caveat"):
+            print(f"  Metric caveat: {metrics['metric_interpretation']['prevalence_sensitive_metrics_caveat']}")
         cm = metrics["confusion_matrix"]
         print("\n  Confusion Matrix (validation-selected threshold):")
         print("                 Pred=No   Pred=Yes")
@@ -168,6 +231,11 @@ def run_full_pipeline(
         print(f"  Sensitivity: {internal_metrics['sensitivity']:.1%}")
         print(f"  Specificity: {internal_metrics['specificity']:.1%}")
         print(f"  AUC / PR-AUC:{internal_metrics['auc']:.3f} / {internal_metrics['pr_auc']:.3f}")
+        if risk_model != "full_bn":
+            print(
+                "  Complete-evidence reference (fixed full_bn): "
+                f"AUC / PR-AUC {internal_complete_metrics['auc']:.3f} / {internal_complete_metrics['pr_auc']:.3f}"
+            )
 
     if verbose:
         print("\n" + "-" * 65)
@@ -369,17 +437,15 @@ def run_full_pipeline(
             print(f"  Sensitivity: {ood['sensitivity']:.1%}")
             print(f"  Specificity: {ood['specificity']:.1%}")
             print(f"  CM: TP={ood['tp']} TN={ood['tn']} FP={ood['fp']} FN={ood['fn']}")
+            if ood.get("metric_interpretation", {}).get("prevalence_sensitive_metrics_caveat"):
+                print(f"  Metric caveat: {ood['metric_interpretation']['prevalence_sensitive_metrics_caveat']}")
         else:
             print(f"  Skipped: {ood['error']}")
 
     export = {
         "model_variant": risk_model,
         "architecture": bn.get_architecture_profile(),
-        "evaluation_alignment": {
-            "primary_complete_evidence_reference": "internal_holdout_metrics",
-            "external_partial_observation_reference": "metrics",
-            "note": "The complete-evidence BN path is best represented by the internal holdout evaluation, while the external Mustafa validation measures the partial-observation deployment/fallback pathway because glucose and family-history are unavailable there.",
-        },
+        "evaluation_alignment": build_evaluation_alignment(risk_model),
         "risk_model_registry": bn.get_model_registry(),
         "threshold_table": {
             "validation_selected_global_thresholds": bn.get_threshold_table(),
@@ -387,6 +453,7 @@ def run_full_pipeline(
         },
         "metrics": metrics,
         "internal_holdout_metrics": internal_metrics,
+        "internal_complete_evidence_metrics": internal_complete_metrics,
         "ablation": nb,
         "fairness": fairness,
         "reporting_policy": {

@@ -360,9 +360,10 @@ class BayesianNetwork:
         return registry
 
     def get_architecture_profile(self):
-        return {
+        profile = {
             "primary_diagnostic_variant": PRIMARY_DIAGNOSTIC_VARIANT,
             "fallback_diagnostic_variant": FALLBACK_DIAGNOSTIC_VARIANT,
+            "requested_risk_model": self.risk_model,
             "insufficient_evidence_behavior": {
                 "auto_route": "abstain_and_recommend_additional_measurement",
                 "note": "When evidence is insufficient for either the complete-evidence BN path or the observed-only fallback path, the auto policy abstains instead of silently marginalising through the primary model.",
@@ -374,6 +375,12 @@ class BayesianNetwork:
                 "fallback_note": "The observed-only path is a robustness fallback for strictly observed-only settings and fairness auditing, not the primary path when any higher-value clinical evidence is already present.",
             },
         }
+        if self.risk_model != "auto":
+            profile["explicit_risk_model_override"] = {
+                "active": True,
+                "warning": "Explicit risk-model selection bypasses the auto abstention/route-selection safety policy. Reported metrics should be interpreted as forced-path analyses rather than the default safety-aware deployment policy.",
+            }
+        return profile
 
     def _resolve_variant(self, evidence, override=None):
         if override in {PRIMARY_DIAGNOSTIC_VARIANT, FALLBACK_DIAGNOSTIC_VARIANT}:
@@ -494,6 +501,12 @@ class BayesianNetwork:
             "is_fallback_variant": selected_variant == FALLBACK_DIAGNOSTIC_VARIANT,
             "route_reason": route_reason,
             "status": "ok",
+            "safety_override_active": self.risk_model != "auto",
+            "safety_override_warning": (
+                "Explicit risk-model selection bypasses the auto abstention/route-selection safety policy."
+                if self.risk_model != "auto"
+                else None
+            ),
         }
 
     def _compute_drivers(self, evidence: dict, baseline_p: float, selected_variant: str) -> list:
