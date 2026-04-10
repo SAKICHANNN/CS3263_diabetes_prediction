@@ -21,8 +21,10 @@ FAIRNESS_GROUP_SPECS = (
     ("Middle_Male", "Middle", 1, 43),
     ("Senior_Mixed", "Senior", None, 44),
 )
-REPEATED_OBSERVED_ONLY_FAIRNESS_CONFIG = {
-    "repeat_count": 6,
+NESTED_OBSERVED_ONLY_FAIRNESS_CONFIG = {
+    "final_audit_pos": 100,
+    "final_audit_neg": 100,
+    "repeat_count": 4,
     "n_pos_fit": 50,
     "n_neg_fit": 50,
     "n_pos_report": 50,
@@ -527,6 +529,57 @@ def _partition_scored_group_for_repeats(score_frame, n_pos_fit, n_neg_fit, n_pos
     return partitions
 
 
+def _partition_scored_group_for_nested_audit(
+    score_frame,
+    final_audit_pos,
+    final_audit_neg,
+    n_pos_fit,
+    n_neg_fit,
+    n_pos_report,
+    n_neg_report,
+    repeat_count,
+    seed,
+):
+    pos_pool = score_frame[score_frame["label"] == 1].sample(frac=1.0, random_state=seed).reset_index(drop=True)
+    neg_pool = score_frame[score_frame["label"] == 0].sample(frac=1.0, random_state=seed + 1000).reset_index(drop=True)
+    needed_pos = int(final_audit_pos) + int(repeat_count) * int(n_pos_fit + n_pos_report)
+    needed_neg = int(final_audit_neg) + int(repeat_count) * int(n_neg_fit + n_neg_report)
+    if len(pos_pool) < needed_pos or len(neg_pool) < needed_neg:
+        raise ValueError("Insufficient subgroup data for nested fairness audit partitions.")
+
+    audit_df = pd.concat([pos_pool.iloc[: int(final_audit_pos)], neg_pool.iloc[: int(final_audit_neg)]])
+    audit_scores = [(float(row.score), int(row.label)) for _, row in audit_df.iterrows()]
+
+    repeat_partitions = []
+    pos_dev_pool = pos_pool.iloc[int(final_audit_pos) : needed_pos].reset_index(drop=True)
+    neg_dev_pool = neg_pool.iloc[int(final_audit_neg) : needed_neg].reset_index(drop=True)
+    pos_block = int(n_pos_fit + n_pos_report)
+    neg_block = int(n_neg_fit + n_neg_report)
+    for repeat_idx in range(int(repeat_count)):
+        pos_offset = repeat_idx * pos_block
+        neg_offset = repeat_idx * neg_block
+        calibration_df = pd.concat(
+            [
+                pos_dev_pool.iloc[pos_offset : pos_offset + int(n_pos_fit)],
+                neg_dev_pool.iloc[neg_offset : neg_offset + int(n_neg_fit)],
+            ]
+        )
+        report_df = pd.concat(
+            [
+                pos_dev_pool.iloc[pos_offset + int(n_pos_fit) : pos_offset + pos_block],
+                neg_dev_pool.iloc[neg_offset + int(n_neg_fit) : neg_offset + neg_block],
+            ]
+        )
+        repeat_partitions.append(
+            {
+                "calibration": [(float(row.score), int(row.label)) for _, row in calibration_df.iterrows()],
+                "report": [(float(row.score), int(row.label)) for _, row in report_df.iterrows()],
+            }
+        )
+
+    return {"final_audit": audit_scores, "development_repeats": repeat_partitions}
+
+
 def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=30, mi_seed=4242):
     valid_modes = {
         "leakage_sim",
@@ -713,13 +766,15 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
         )
         return pooled
 
-    def _evaluate_repeated_observed_only_equalized_fnr():
-        cfg = REPEATED_OBSERVED_ONLY_FAIRNESS_CONFIG
+    def _evaluate_repeated_observed_only_equalized_fnr_development():
+        cfg = NESTED_OBSERVED_ONLY_FAIRNESS_CONFIG
         repeat_count = int(cfg["repeat_count"])
         partitions = {}
         for idx, group_name in enumerate(subgroup_score_pools):
-            partitions[group_name] = _partition_scored_group_for_repeats(
+            partitions[group_name] = _partition_scored_group_for_nested_audit(
                 subgroup_score_pools[group_name],
+                final_audit_pos=int(cfg["final_audit_pos"]),
+                final_audit_neg=int(cfg["final_audit_neg"]),
                 n_pos_fit=int(cfg["n_pos_fit"]),
                 n_neg_fit=int(cfg["n_neg_fit"]),
                 n_pos_report=int(cfg["n_pos_report"]),
@@ -733,8 +788,10 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
         repeat_balanced_accuracy = []
         repeat_thresholds = []
         for repeat_idx in range(repeat_count):
-            calibration_scores = {group_name: partitions[group_name][repeat_idx]["calibration"] for group_name in subgroup_score_pools}
-            report_scores = {group_name: partitions[group_name][repeat_idx]["report"] for group_name in subgroup_score_pools}
+            calibration_scores = {
+                group_name: partitions[group_name]["development_repeats"][repeat_idx]["calibration"] for group_name in subgroup_score_pools
+            }
+            report_scores = {group_name: partitions[group_name]["development_repeats"][repeat_idx]["report"] for group_name in subgroup_score_pools}
             thresholds, _ = _optimise_equalized_fnr_thresholds(calibration_scores, target_disparity=0.15, baseline_threshold=observed_threshold)
             repeat_eval = _evaluate_scored_groups(report_scores, thresholds)
             repeat_disparities.append(float(repeat_eval["fnr_disparity"]))
@@ -769,42 +826,73 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
             total_fn += fn
 
         pooled_disparity = round(float(max(group["fnr"] for group in pooled_groups.values()) - min(group["fnr"] for group in pooled_groups.values())), 4)
-        pooled = {
+        return {
             "groups": pooled_groups,
             "fnr_disparity": pooled_disparity,
             "fair": pooled_disparity <= 0.15,
             "source": "BRFSS_2015",
             "overall": _overall_metrics_from_confusion(total_tp, total_tn, total_fp, total_fn),
-        }
-        pooled = {
-            **pooled,
-            "overall_metadata": _balanced_sample_metadata(
-                "repeated_disjoint_balanced_case_control_calibration_splits",
-                sample_design_label="repeated_disjoint_balanced_case_control_holdout",
-                report_split="repeated_disjoint_balanced_case_control_report_splits",
-                note="Fairness subgroup metrics pool multiple disjoint balanced case-control report splits. Thresholds are re-fit on separate balanced calibration splits for each repeat; overall accuracy fields remain non-prevalence-representative.",
-            ),
-            "threshold_strategy": "repeated_group_specific_equalized_fnr_search",
-            "threshold_policy_type": "repeated_group_specific_threshold_procedure",
-            "thresholds": {
-                group_name: round(float(np.median([repeat_threshold[group_name] for repeat_threshold in repeat_thresholds])), 6)
-                for group_name in subgroup_score_pools
-            },
-            "threshold_summary": {
-                group_name: _summary_stats([repeat_threshold[group_name] for repeat_threshold in repeat_thresholds]) for group_name in subgroup_score_pools
-            },
-            "repeat_thresholds": repeat_thresholds,
             "repeat_summary": {
                 "repeat_count": repeat_count,
                 "per_repeat_fnr_disparity": _summary_stats(repeat_disparities),
                 "per_repeat_balanced_accuracy": _summary_stats(repeat_balanced_accuracy),
             },
+            "threshold_summary": {
+                group_name: _summary_stats([repeat_threshold[group_name] for repeat_threshold in repeat_thresholds]) for group_name in subgroup_score_pools
+            },
+            "repeat_thresholds": repeat_thresholds,
+            "thresholds": {
+                group_name: round(float(np.median([repeat_threshold[group_name] for repeat_threshold in repeat_thresholds])), 6)
+                for group_name in subgroup_score_pools
+            },
             "repeat_design": {
-                "sample_design_label": "repeated_disjoint_balanced_case_control",
+                "sample_design_label": "repeated_disjoint_balanced_case_control_development",
                 "disjoint_across_repeats": True,
                 "per_repeat_calibration": {"positive": int(cfg["n_pos_fit"]), "negative": int(cfg["n_neg_fit"])},
                 "per_repeat_report": {"positive": int(cfg["n_pos_report"]), "negative": int(cfg["n_neg_report"])},
-                "total_report_rows_per_group": int(repeat_count * (int(cfg["n_pos_report"]) + int(cfg["n_neg_report"]))),
+                "total_development_report_rows_per_group": int(repeat_count * (int(cfg["n_pos_report"]) + int(cfg["n_neg_report"]))),
+            },
+            "final_audit_design": {
+                "positive": int(cfg["final_audit_pos"]),
+                "negative": int(cfg["final_audit_neg"]),
+            },
+            "model_variant": "observed_only_bn",
+            "partition_payload": partitions,
+        }
+
+    def _evaluate_nested_observed_only_equalized_fnr():
+        cfg = NESTED_OBSERVED_ONLY_FAIRNESS_CONFIG
+        development = _evaluate_repeated_observed_only_equalized_fnr_development()
+        frozen_thresholds = development["thresholds"]
+        final_audit_scores = {
+            group_name: development["partition_payload"][group_name]["final_audit"] for group_name in subgroup_score_pools
+        }
+        final_eval = _evaluate_scored_groups(final_audit_scores, frozen_thresholds)
+        return {
+            **final_eval,
+            "overall_metadata": _balanced_sample_metadata(
+                "repeated_disjoint_balanced_case_control_development_splits",
+                sample_design_label="untouched_balanced_case_control_final_audit",
+                report_split="untouched_balanced_case_control_final_audit_split",
+                note="Fairness subgroup metrics are reported on a final balanced case-control audit split that is never used for subgroup-threshold fitting. Thresholds are frozen from repeated disjoint development splits; overall accuracy fields remain non-prevalence-representative.",
+            ),
+            "threshold_strategy": "frozen_group_specific_thresholds_from_repeated_dev_search",
+            "threshold_policy_type": "frozen_group_specific_thresholds",
+            "thresholds": frozen_thresholds,
+            "threshold_summary": development["threshold_summary"],
+            "development_repeat_thresholds": development["repeat_thresholds"],
+            "development_summary": development["repeat_summary"],
+            "development_result": {
+                "fnr_disparity": development["fnr_disparity"],
+                "overall": development["overall"],
+                "groups": development["groups"],
+            },
+            "development_design": development["repeat_design"],
+            "final_audit_design": {
+                "sample_design_label": "untouched_balanced_case_control_final_audit",
+                "positive": int(cfg["final_audit_pos"]),
+                "negative": int(cfg["final_audit_neg"]),
+                "disjoint_from_threshold_fitting": True,
             },
             "optimisation_target": {
                 "fairness_metric": "fnr_disparity",
@@ -813,12 +901,11 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
                 "baseline_threshold": round(float(observed_threshold), 6),
             },
             "threshold_fit_sample": {
-                "sample_design_label": "repeated_disjoint_balanced_case_control_calibration_splits",
-                "note": "Each repeat fits subgroup thresholds on a balanced calibration split and evaluates them on a disjoint balanced report split from the same subgroup pool; repeats do not reuse cases within a subgroup-label pool.",
+                "sample_design_label": "repeated_disjoint_balanced_case_control_development_splits",
+                "note": "Subgroup thresholds are fitted only on repeated development calibration splits and frozen before scoring the untouched final audit split.",
             },
             "model_variant": "observed_only_bn",
         }
-        return pooled
 
     full_threshold = bn.get_validation_threshold("full_bn")
     observed_threshold = bn.get_validation_threshold("observed_only_bn")
@@ -848,7 +935,30 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
         },
         "model_variant": "observed_only_bn",
     }
-    observed_eo_mode = _evaluate_repeated_observed_only_equalized_fnr()
+    observed_eo_mode = _evaluate_nested_observed_only_equalized_fnr()
+    observed_eo_repeated_dev_mode = _evaluate_repeated_observed_only_equalized_fnr_development()
+    observed_eo_repeated_dev_mode = {
+        **{k: v for k, v in observed_eo_repeated_dev_mode.items() if k != "partition_payload"},
+        "overall_metadata": _balanced_sample_metadata(
+            "repeated_disjoint_balanced_case_control_calibration_splits",
+            sample_design_label="repeated_disjoint_balanced_case_control_development_holdout",
+            report_split="repeated_disjoint_balanced_case_control_development_report_splits",
+            note="This development-only fairness summary pools repeated report splits that are disjoint from per-repeat calibration splits but are not the untouched final audit set.",
+        ),
+        "threshold_strategy": "repeated_group_specific_equalized_fnr_search",
+        "threshold_policy_type": "repeated_group_specific_threshold_procedure",
+        "threshold_fit_sample": {
+            "sample_design_label": "repeated_disjoint_balanced_case_control_calibration_splits",
+            "note": "Each repeat fits subgroup thresholds on a balanced calibration split and evaluates them on a disjoint balanced development-report split. This summary is for development, not the final audit claim.",
+        },
+        "optimisation_target": {
+            "fairness_metric": "fnr_disparity",
+            "target_max_disparity": 0.15,
+            "secondary_objective": "maximise_balanced_accuracy_then_minimise_max_fpr",
+            "baseline_threshold": round(float(observed_threshold), 6),
+        },
+        "model_variant": "observed_only_bn",
+    }
 
     marginalise_mode = _eval_mode("marginalise", full_threshold, "pima_validation_selected_global_threshold")
     marginalise_mode["global_threshold"] = round(float(full_threshold), 6)
@@ -880,6 +990,7 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
         "leakage_sim": leakage_mode,
         "observed_only": observed_mode,
         "observed_only_equalized_fnr": observed_eo_mode,
+        "observed_only_equalized_fnr_repeated_dev": observed_eo_repeated_dev_mode,
         "observed_only_equalized_fnr_single_split": observed_eo_single_split_mode,
         "marginalise": marginalise_mode,
         "conditional_soft_impute": soft_mode,
@@ -888,6 +999,7 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
     all_modes["leakage_sim"]["valid_for_reporting"] = False
     all_modes["observed_only"]["valid_for_reporting"] = True
     all_modes["observed_only_equalized_fnr"]["valid_for_reporting"] = True
+    all_modes["observed_only_equalized_fnr_repeated_dev"]["valid_for_reporting"] = False
     all_modes["observed_only_equalized_fnr_single_split"]["valid_for_reporting"] = False
     all_modes["marginalise"]["valid_for_reporting"] = True
     all_modes["conditional_soft_impute"]["valid_for_reporting"] = True
