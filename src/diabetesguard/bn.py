@@ -384,7 +384,9 @@ class BayesianNetwork:
         has_observed_only_features = all(node in evidence for node in OBSERVED_ONLY_NODES)
         if has_complete_evidence:
             return PRIMARY_DIAGNOSTIC_VARIANT, "complete_evidence_primary_path"
-        if has_observed_only_features and not any(node in evidence for node in ("Glucose", "FamilyHx")):
+        if has_observed_only_features:
+            if any(node in evidence for node in ("Glucose", "FamilyHx")):
+                return FALLBACK_DIAGNOSTIC_VARIANT, "partial_observation_fallback_path_with_extra_partial_inputs"
             return FALLBACK_DIAGNOSTIC_VARIANT, "partial_observation_fallback_path"
         return INSUFFICIENT_EVIDENCE_VARIANT, "insufficient_evidence_requires_additional_measurement"
 

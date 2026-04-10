@@ -48,6 +48,7 @@ THRESHOLD_AGGREGATION_CANDIDATES = (
 )
 FAIRNESS_BOOTSTRAP_RESAMPLES = 2000
 FAIRNESS_PERMUTATION_DRAWS = 500
+OBSERVED_ONLY_REQUIRED_COLUMNS = ("BMI", "Age", "HighBP")
 
 
 def _fallback_demo_cases():
@@ -322,12 +323,91 @@ def _bootstrap_confidence_intervals(y_true, y_prob, y_pred, n_boot=200, seed=123
     return {key: _summary_stats(values) for key, values in stats.items()}
 
 
+def _safe_rate(numerator, denominator):
+    return round(float(numerator) / max(int(denominator), 1), 4)
+
+
+def _coverage_adjusted_metrics(score_metrics, total_cases, total_positive, total_negative):
+    tp = int(score_metrics["tp"])
+    tn = int(score_metrics["tn"])
+    return {
+        "accuracy": _safe_rate(tp + tn, total_cases),
+        "sensitivity": _safe_rate(tp, total_positive),
+        "specificity": _safe_rate(tn, total_negative),
+        "balanced_accuracy": round((_safe_rate(tp, total_positive) + _safe_rate(tn, total_negative)) / 2.0, 4),
+        "definition": "Abstentions are counted as unresolved cases in the denominator; only correct scored predictions contribute to end-to-end accuracy and class-conditional recall.",
+    }
+
+
+def _scoreable_observed_frame(frame):
+    return frame.dropna(subset=list(OBSERVED_ONLY_REQUIRED_COLUMNS)).copy()
+
+
+def _scoreability_audit(frame):
+    scoreable = _scoreable_observed_frame(frame)
+    legacy_complete_case = frame.dropna().copy()
+    total_rows = int(len(frame))
+    scoreable_rows = int(len(scoreable))
+    legacy_complete_rows = int(len(legacy_complete_case))
+    positive_total = int(frame["label"].sum()) if "label" in frame else 0
+    negative_total = int(total_rows - positive_total)
+    positive_scoreable = int(scoreable["label"].sum()) if "label" in scoreable else 0
+    negative_scoreable = int(scoreable_rows - positive_scoreable)
+    missing_counts = {column: int(frame[column].isna().sum()) for column in OBSERVED_ONLY_REQUIRED_COLUMNS if column in frame.columns}
+    return {
+        "deployment_rows": total_rows,
+        "deployment_positive_rows": positive_total,
+        "deployment_negative_rows": negative_total,
+        "observed_feature_complete_rows": scoreable_rows,
+        "observed_feature_complete_positive_rows": positive_scoreable,
+        "observed_feature_complete_negative_rows": negative_scoreable,
+        "observed_feature_coverage": _safe_rate(scoreable_rows, total_rows),
+        "observed_feature_positive_coverage": _safe_rate(positive_scoreable, positive_total),
+        "observed_feature_negative_coverage": _safe_rate(negative_scoreable, negative_total),
+        "legacy_all_column_complete_rows": legacy_complete_rows,
+        "legacy_all_column_complete_coverage": _safe_rate(legacy_complete_rows, total_rows),
+        "missing_counts_required_features": missing_counts,
+    }
+
+
+def _aggregate_scoreability_audit(group_audits):
+    total_rows = sum(int(audit["deployment_rows"]) for audit in group_audits.values())
+    positive_rows = sum(int(audit["deployment_positive_rows"]) for audit in group_audits.values())
+    negative_rows = sum(int(audit["deployment_negative_rows"]) for audit in group_audits.values())
+    scoreable_rows = sum(int(audit["observed_feature_complete_rows"]) for audit in group_audits.values())
+    scoreable_positive = sum(int(audit["observed_feature_complete_positive_rows"]) for audit in group_audits.values())
+    scoreable_negative = sum(int(audit["observed_feature_complete_negative_rows"]) for audit in group_audits.values())
+    legacy_complete_rows = sum(int(audit["legacy_all_column_complete_rows"]) for audit in group_audits.values())
+    coverage_values = [float(audit["observed_feature_coverage"]) for audit in group_audits.values()]
+    positive_coverage_values = [float(audit["observed_feature_positive_coverage"]) for audit in group_audits.values()]
+    negative_coverage_values = [float(audit["observed_feature_negative_coverage"]) for audit in group_audits.values()]
+    return {
+        "deployment_rows": int(total_rows),
+        "deployment_positive_rows": int(positive_rows),
+        "deployment_negative_rows": int(negative_rows),
+        "observed_feature_complete_rows": int(scoreable_rows),
+        "observed_feature_complete_positive_rows": int(scoreable_positive),
+        "observed_feature_complete_negative_rows": int(scoreable_negative),
+        "observed_feature_coverage": _safe_rate(scoreable_rows, total_rows),
+        "observed_feature_positive_coverage": _safe_rate(scoreable_positive, positive_rows),
+        "observed_feature_negative_coverage": _safe_rate(scoreable_negative, negative_rows),
+        "legacy_all_column_complete_rows": int(legacy_complete_rows),
+        "legacy_all_column_complete_coverage": _safe_rate(legacy_complete_rows, total_rows),
+        "subgroup_observed_feature_coverage": _summary_stats(coverage_values),
+        "subgroup_positive_coverage": _summary_stats(positive_coverage_values),
+        "subgroup_negative_coverage": _summary_stats(negative_coverage_values),
+    }
+
+
 def evaluate_bn(bn, cases):
     y_true, y_pred, y_prob = [], [], []
     per_case = []
     variants_used = []
     thresholds_used = []
     abstentions = []
+    total_cases = int(len(cases))
+    total_positive = int(sum(int(case[-1]) for case in cases))
+    total_negative = int(total_cases - total_positive)
     for case in cases:
         name, glucose, bmi, age, bp, family_hx, true_label = case
         evidence = bn.discretise(glucose=glucose, bmi=bmi, age=age, bp_diastolic=bp, family_hx=family_hx)
@@ -370,16 +450,37 @@ def evaluate_bn(bn, cases):
     variant_counts = Counter(variants_used)
     unique_thresholds = sorted({round(float(threshold), 6) for threshold in thresholds_used})
     unique_scores = sorted({round(float(prob), 6) for prob in y_prob})
+    scoreable_count = int(len(y_true))
+    abstention_count = int(len(abstentions))
+    scoreable_positive = int(sum(y_true))
+    scoreable_negative = int(scoreable_count - scoreable_positive)
+    coverage_metrics = {
+        "total_cases": total_cases,
+        "scoreable_cases": scoreable_count,
+        "abstention_count": abstention_count,
+        "coverage": _safe_rate(scoreable_count, total_cases),
+        "abstention_rate": _safe_rate(abstention_count, total_cases),
+        "total_positive_cases": total_positive,
+        "total_negative_cases": total_negative,
+        "scoreable_positive_cases": scoreable_positive,
+        "scoreable_negative_cases": scoreable_negative,
+        "positive_coverage": _safe_rate(scoreable_positive, total_positive),
+        "negative_coverage": _safe_rate(scoreable_negative, total_negative),
+        "note": "Top-level accuracy/AUC metrics are computed on the scoreable subset. Coverage-adjusted metrics below keep abstentions in the denominator for end-to-end accountability.",
+    }
+    coverage_adjusted_metrics = _coverage_adjusted_metrics(metrics, total_cases, total_positive, total_negative)
     metrics.update(
         {
             "per_case": per_case,
             "abstentions": abstentions,
-            "abstention_count": int(len(abstentions)),
+            "abstention_count": abstention_count,
             "model_variant": variants_used[0] if len(variant_counts) == 1 else "mixed_auto",
             "model_variant_counts": dict(variant_counts),
             "validation_selected_thresholds": {variant: round(float(bn.get_validation_threshold(variant)), 6) for variant in sorted(variant_counts.keys())},
             "unique_score_count": len(unique_scores),
             "score_cardinality": {"unique_score_count": int(len(unique_scores)), "rounded_precision": 6},
+            "coverage_metrics": coverage_metrics,
+            "coverage_adjusted_metrics": coverage_adjusted_metrics,
             "calibration_metrics": {"ece": _expected_calibration_error(y_true, y_prob), "reliability_bins": _reliability_bins_binary(y_true, y_prob)},
             "bootstrap_ci": _bootstrap_confidence_intervals(y_true, y_prob, y_pred),
         }
@@ -806,7 +907,15 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
             },
             "overall_metadata": _synthetic_sample_metadata(),
         }
-        return {**base, "fairness_mode": "fallback_synthetic", "mode_comparison": {"fallback_synthetic": {**base, "valid_for_reporting": True}}}
+        return {
+            **base,
+            "fairness_mode": "fallback_synthetic",
+            "mode_comparison": {"fallback_synthetic": {**base, "valid_for_reporting": True}},
+            "deployment_missingness_audit": {
+                "scope": "synthetic_fallback_only",
+                "note": "BRFSS fairness audit unavailable, so no deployment missingness audit can be computed.",
+            },
+        }
 
     brfss = pd.read_csv(BRFSS_PATH)
     brfss = brfss[brfss.Diabetes_012 != 1].copy()
@@ -823,12 +932,25 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
         "glucose": ["BMI", "Age", "HighBP"],
         "family_hx_proxy": ["BMI", "Age", "HighBP"],
     }
+    scoreability_by_group = {}
+    for group_name, age_val, sex_val, _ in FAIRNESS_GROUP_SPECS:
+        mask = brfss.age_group == age_val
+        if sex_val is not None:
+            mask = mask & (brfss.Sex == sex_val)
+        scoreability_by_group[group_name] = _scoreability_audit(brfss[mask].copy())
+    deployment_missingness_audit = {
+        "scope": "BRFSS_subgroups_used_for_fairness",
+        "required_observed_features": list(OBSERVED_ONLY_REQUIRED_COLUMNS),
+        "overall": _aggregate_scoreability_audit(scoreability_by_group),
+        "groups": scoreability_by_group,
+        "note": "Fairness thresholds and disparity metrics are estimated on observed-feature-complete BRFSS subgroup rows because the deployment fallback scorer requires BMI, Age, and HighBP. Coverage statistics above show how this scoreable subset differs from the broader subgroup deployment pool and from the older all-column complete-case filter.",
+    }
 
     def _split_subgroup(age_val, sex_val, n_pos_fit=25, n_neg_fit=25, n_pos_report=25, n_neg_report=25, seed=42):
         mask = brfss.age_group == age_val
         if sex_val is not None:
             mask = mask & (brfss.Sex == sex_val)
-        sub = brfss[mask].dropna()
+        sub = _scoreable_observed_frame(brfss[mask])
         pos_pool = sub[sub.label == 1].sample(frac=1.0, random_state=seed).reset_index(drop=True)
         neg_pool = sub[sub.label == 0].sample(frac=1.0, random_state=seed + 1000).reset_index(drop=True)
         fit_pos = pos_pool.iloc[:n_pos_fit].copy()
@@ -851,7 +973,7 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
         mask = brfss.age_group == age_val
         if sex_val is not None:
             mask = mask & (brfss.Sex == sex_val)
-        subgroup_score_pools[group_name] = _score_observed_only_frame_fast(bn, brfss[mask].dropna().copy())
+        subgroup_score_pools[group_name] = _score_observed_only_frame_fast(bn, _scoreable_observed_frame(brfss[mask]))
 
     def _attach_sample_metadata(result, calibration_mode):
         return {**result, "overall_metadata": _balanced_sample_metadata(calibration_mode)}
@@ -1451,7 +1573,13 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
         all_modes["conditional_multiple_impute"]["valid_for_reporting"] = False
 
     primary = all_modes[primary_mode]
-    return {**primary, "fairness_mode": primary_mode, "imputer_covariates": imputer_covariates, "mode_comparison": all_modes}
+    return {
+        **primary,
+        "fairness_mode": primary_mode,
+        "imputer_covariates": imputer_covariates,
+        "mode_comparison": all_modes,
+        "deployment_missingness_audit": deployment_missingness_audit,
+    }
 
 
 def evaluate_ood_mustafa(bn, mustafa_path=MUSTAFA_PATH):

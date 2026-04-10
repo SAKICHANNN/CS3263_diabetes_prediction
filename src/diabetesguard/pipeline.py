@@ -126,6 +126,18 @@ def run_full_pipeline(
         print(f"  PR-AUC:      {metrics['pr_auc']:.3f}")
         print(f"  Brier:       {metrics['brier']:.3f}")
         print(f"  Unique scores: {metrics['unique_score_count']}")
+        if "coverage_metrics" in metrics:
+            print(
+                "  Coverage:    "
+                f"{metrics['coverage_metrics']['coverage']:.1%} "
+                f"(scoreable {metrics['coverage_metrics']['scoreable_cases']}/{metrics['coverage_metrics']['total_cases']})"
+            )
+            print(
+                "  End-to-end:  "
+                f"Acc={metrics['coverage_adjusted_metrics']['accuracy']:.1%}  "
+                f"Sens={metrics['coverage_adjusted_metrics']['sensitivity']:.1%}  "
+                f"Spec={metrics['coverage_adjusted_metrics']['specificity']:.1%}"
+            )
         print("\n  Per-case results:")
         for c in metrics["per_case"]:
             flag = "OK" if c["pred"] == c["true"] else "!!"
@@ -192,6 +204,14 @@ def run_full_pipeline(
                 f"Sens={fairness['overall']['sensitivity']:.1%}  "
                 f"Spec={fairness['overall']['specificity']:.1%}  "
                 f"BalAcc={fairness['overall']['balanced_accuracy']:.1%}"
+            )
+        if "deployment_missingness_audit" in fairness and "overall" in fairness["deployment_missingness_audit"]:
+            missing_audit = fairness["deployment_missingness_audit"]["overall"]
+            print(
+                "  Deployment scoreability: "
+                f"{missing_audit['observed_feature_coverage']:.1%} overall  "
+                f"(pos {missing_audit['observed_feature_positive_coverage']:.1%}, "
+                f"neg {missing_audit['observed_feature_negative_coverage']:.1%})"
             )
         if "thresholds" in fairness:
             print(f"  Group thresholds: {fairness['thresholds']}")
