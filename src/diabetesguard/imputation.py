@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import datetime
 from dataclasses import dataclass
 
 import numpy as np
@@ -10,9 +11,13 @@ from sklearn.metrics import brier_score_loss, log_loss, roc_auc_score
 from sklearn.model_selection import StratifiedKFold
 from sklearn.preprocessing import StandardScaler
 
-from .datasets import load_pima_modeling_frame
-from .features import bucket_age, bucket_bmi, bucket_bp
+from .datasets import PIMA_SPLIT_SEED, load_pima_modeling_frame, split_pima_train_validation_holdout
+from .features import AGE_BUCKET_LABELS, bucket_age, bucket_bmi, bucket_bp
 from .paths import FHX_IMPUTER_PATH, FHX_MODEL_PATH, GLUCOSE_IMPUTER_PATH, IMPUTER_METRICS_PATH, OUTPUTS_DIR, PIMA_PATH
+
+
+ARTIFACT_METADATA_VERSION = "imputer_metrics_v2"
+TEMPERATURE_GRID = [0.7, 0.85, 1.0, 1.15, 1.35, 1.6, 2.0]
 
 
 def _normalise_probs(values):
@@ -105,6 +110,90 @@ def _reliability_bins_binary(y_true, y_prob, n_bins=10):
     return bins
 
 
+def _expected_calibration_error_binary(y_true, y_prob, n_bins=10):
+    y_true = np.asarray(y_true, dtype=float)
+    y_prob = np.asarray(y_prob, dtype=float)
+    if y_true.size == 0:
+        return 0.0
+    edges = np.linspace(0.0, 1.0, n_bins + 1)
+    ece = 0.0
+    for i in range(n_bins):
+        lo = float(edges[i])
+        hi = float(edges[i + 1])
+        mask = (y_prob >= lo) & (y_prob < hi if i < n_bins - 1 else y_prob <= hi)
+        if not np.any(mask):
+            continue
+        gap = abs(float(np.mean(y_prob[mask])) - float(np.mean(y_true[mask])))
+        ece += gap * (np.sum(mask) / len(y_true))
+    return round(float(ece), 6)
+
+
+def _binary_calibration_block(y_true, y_prob):
+    y_true = np.asarray(y_true, dtype=int)
+    y_prob = np.asarray(y_prob, dtype=float)
+    return {
+        "count": int(len(y_true)),
+        "log_loss": round(float(log_loss(y_true, np.column_stack([1.0 - y_prob, y_prob]), labels=[0, 1])), 6),
+        "brier": round(float(brier_score_loss(y_true, y_prob)), 6),
+        "ece": _expected_calibration_error_binary(y_true, y_prob),
+        "reliability_bins": _reliability_bins_binary(y_true, y_prob),
+    }
+
+
+def _multiclass_probs_from_logits(logits, temperature, classes):
+    probs = np.zeros((logits.shape[0], 4), dtype=float)
+    scaled_logits = logits / max(float(temperature), 1e-6)
+    shifted = scaled_logits - np.max(scaled_logits, axis=1, keepdims=True)
+    exp_vals = np.exp(shifted)
+    probs_raw = exp_vals / np.sum(exp_vals, axis=1, keepdims=True)
+    for idx, cls in enumerate(np.asarray(classes, dtype=int)):
+        probs[:, int(cls)] = probs_raw[:, idx]
+    probs = np.clip(probs, 1e-8, 1.0)
+    probs = probs / probs.sum(axis=1, keepdims=True)
+    return probs
+
+
+def _binary_probs_from_logits(logits, temperature):
+    scaled = np.asarray(logits, dtype=float) / max(float(temperature), 1e-6)
+    probs = 1.0 / (1.0 + np.exp(-scaled))
+    return np.clip(probs, 1e-8, 1.0 - 1e-8)
+
+
+def _select_multiclass_temperature(validation_logits, y_true, classes):
+    best = None
+    best_temp = 1.0
+    for temperature in TEMPERATURE_GRID:
+        probs = _multiclass_probs_from_logits(validation_logits, temperature, classes)
+        objective = float(log_loss(y_true, probs, labels=[0, 1, 2, 3]))
+        if best is None or objective < best:
+            best = objective
+            best_temp = float(temperature)
+    return best_temp
+
+
+def _select_binary_temperature(validation_logits, y_true):
+    best = None
+    best_temp = 1.0
+    for temperature in TEMPERATURE_GRID:
+        probs = _binary_probs_from_logits(validation_logits, temperature)
+        objective = float(log_loss(y_true, np.column_stack([1.0 - probs, probs]), labels=[0, 1]))
+        if best is None or objective < best:
+            best = objective
+            best_temp = float(temperature)
+    return best_temp
+
+
+def _build_group_calibration(y_true, y_prob, group_values, label_lookup):
+    group_metrics = {}
+    group_values = np.asarray(group_values, dtype=int)
+    for group_idx, group_label in label_lookup.items():
+        mask = group_values == int(group_idx)
+        if int(np.sum(mask)) == 0:
+            continue
+        group_metrics[str(group_label)] = _binary_calibration_block(np.asarray(y_true)[mask], np.asarray(y_prob)[mask])
+    return group_metrics
+
+
 def _artifact_metrics_path(output_path):
     return os.path.join(os.path.dirname(output_path), os.path.basename(IMPUTER_METRICS_PATH))
 
@@ -140,8 +229,48 @@ def _as_binary_intercept(model):
     return model.intercept_[1:2]
 
 
+def _fit_multiclass_logistic(train_x, train_y):
+    scaler = StandardScaler()
+    x_scaled = scaler.fit_transform(train_x)
+    model = LogisticRegression(max_iter=2000, solver="lbfgs", random_state=42)
+    model.fit(x_scaled, train_y)
+    return scaler, model
+
+
+def _fit_binary_logistic(train_x, train_y):
+    scaler = StandardScaler()
+    x_scaled = scaler.fit_transform(train_x)
+    model = LogisticRegression(max_iter=2000, solver="lbfgs", random_state=42)
+    model.fit(x_scaled, train_y)
+    return scaler, model
+
+
+def _build_artifact_metadata(train_df, validation_df, holdout_df, calibration_method, temperature, target_name, feature_order):
+    return {
+        "artifact_metadata_version": ARTIFACT_METADATA_VERSION,
+        "created_at_utc": datetime.utcnow().replace(microsecond=0).isoformat() + "Z",
+        "dataset": "Pima_Indians_Diabetes",
+        "split_protocol": "train_validation_holdout_case_control",
+        "split_seed": int(PIMA_SPLIT_SEED),
+        "feature_order": list(feature_order),
+        "target": target_name,
+        "calibration_method": calibration_method,
+        "selected_temperature": round(float(temperature), 6),
+        "temperature_candidates": [float(val) for val in TEMPERATURE_GRID],
+        "split_sizes": {
+            "train": int(len(train_df)),
+            "validation": int(len(validation_df)),
+            "holdout": int(len(holdout_df)),
+        },
+    }
+
+
 def _prepare_pima_for_imputation(pima_path=PIMA_PATH):
     df = load_pima_modeling_frame(pima_path)
+    return _rename_imputation_frame(df)
+
+
+def _rename_imputation_frame(df):
     return df.rename(
         columns={
             "GlucoseBucket": "glucose_bucket",
@@ -198,41 +327,84 @@ def _oof_binary_probs(x, y):
 
 
 def train_glucose_imputer_artifact(pima_path=PIMA_PATH, output_path=GLUCOSE_IMPUTER_PATH, temperature=1.0):
-    df = _prepare_pima_for_imputation(pima_path)
-    x = df[["BMI", "Age", "bp_high"]].to_numpy(dtype=float)
-    y = df["glucose_bucket"].to_numpy(dtype=int)
+    split_frames = split_pima_train_validation_holdout(pima_path)
+    train_df = _rename_imputation_frame(split_frames["train"].copy())
+    validation_df = _rename_imputation_frame(split_frames["validation"].copy())
+    holdout_df = _rename_imputation_frame(split_frames["holdout"].copy())
 
-    scaler = StandardScaler()
-    x_scaled = scaler.fit_transform(x)
-    model = LogisticRegression(max_iter=2000, solver="lbfgs", random_state=42)
-    model.fit(x_scaled, y)
+    feature_order = ["BMI", "Age", "BPHigh"]
+    train_x = train_df[["BMI", "Age", "bp_high"]].to_numpy(dtype=float)
+    train_y = train_df["glucose_bucket"].to_numpy(dtype=int)
+    validation_x = validation_df[["BMI", "Age", "bp_high"]].to_numpy(dtype=float)
+    validation_y = validation_df["glucose_bucket"].to_numpy(dtype=int)
+    holdout_x = holdout_df[["BMI", "Age", "bp_high"]].to_numpy(dtype=float)
+    holdout_y = holdout_df["glucose_bucket"].to_numpy(dtype=int)
 
-    oof_probs = _oof_multiclass_probs(x, y)
-    one_hot = np.eye(4)[y]
-    metrics = {
-        "feature_order": ["BMI", "Age", "BPHigh"],
+    scaler, model = _fit_multiclass_logistic(train_x, train_y)
+    validation_logits = scaler.transform(validation_x) @ model.coef_.T + model.intercept_
+    selected_temperature = _select_multiclass_temperature(validation_logits, validation_y, model.classes_)
+
+    holdout_logits = scaler.transform(holdout_x) @ model.coef_.T + model.intercept_
+    holdout_probs = _multiclass_probs_from_logits(holdout_logits, selected_temperature, model.classes_)
+    holdout_high_glucose = holdout_probs[:, 2] + holdout_probs[:, 3]
+
+    train_oof_probs = _oof_multiclass_probs(train_x, train_y)
+    train_oof_high_glucose = train_oof_probs[:, 2] + train_oof_probs[:, 3]
+
+    one_hot_holdout = np.eye(4)[holdout_y]
+    imputer_metrics = {
         "target": "GlucoseBucket4",
-        "evaluation_protocol": "5-fold_stratified_oof",
-        "log_loss": round(float(log_loss(y, oof_probs, labels=[0, 1, 2, 3])), 6),
-        "brier_multiclass_mse": round(float(np.mean((one_hot - oof_probs) ** 2)), 6),
-        "high_glucose_ovr_auc": round(float(roc_auc_score((y >= 2).astype(int), oof_probs[:, 2] + oof_probs[:, 3])), 6),
-        "reliability_high_glucose": _reliability_bins_binary((y >= 2).astype(int), oof_probs[:, 2] + oof_probs[:, 3]),
+        "feature_order": feature_order,
+        "calibration_method": "temperature_scaling",
+        "selected_temperature": round(float(selected_temperature), 6),
+        "evaluation_protocol": "train_fit_validation_temperature_holdout_report",
+        "oof_training_metrics": {
+            "evaluation_protocol": "5-fold_stratified_oof_on_train_split",
+            "log_loss": round(float(log_loss(train_y, train_oof_probs, labels=[0, 1, 2, 3])), 6),
+            "brier_multiclass_mse": round(float(np.mean((np.eye(4)[train_y] - train_oof_probs) ** 2)), 6),
+            "high_glucose_ovr_auc": round(float(roc_auc_score((train_y >= 2).astype(int), train_oof_high_glucose)), 6),
+        },
+        "holdout_metrics": {
+            "multiclass_log_loss": round(float(log_loss(holdout_y, holdout_probs, labels=[0, 1, 2, 3])), 6),
+            "multiclass_brier_mse": round(float(np.mean((one_hot_holdout - holdout_probs) ** 2)), 6),
+            "high_glucose_ovr_auc": round(float(roc_auc_score((holdout_y >= 2).astype(int), holdout_high_glucose)), 6),
+        },
+        "imputer_calibration_overall": {
+            **_binary_calibration_block((holdout_y >= 2).astype(int), holdout_high_glucose),
+            "metric_target": "HighGlucoseOrVeryHigh",
+        },
+        "imputer_calibration_by_group": _build_group_calibration(
+            (holdout_y >= 2).astype(int),
+            holdout_high_glucose,
+            holdout_df["age_bucket"].to_numpy(dtype=int),
+            {idx: label for idx, label in enumerate(AGE_BUCKET_LABELS)},
+        ),
+        "artifact_metadata": _build_artifact_metadata(
+            train_df,
+            validation_df,
+            holdout_df,
+            calibration_method="temperature_scaling",
+            temperature=selected_temperature,
+            target_name="GlucoseBucket4",
+            feature_order=feature_order,
+        ),
     }
-    _update_metrics(_artifact_metrics_path(output_path), "glucose", metrics)
 
     artifact = {
-        "feature_order": ["BMI", "Age", "BPHigh"],
+        "artifact_metadata_version": ARTIFACT_METADATA_VERSION,
+        "feature_order": feature_order,
         "classes": model.classes_.astype(int).tolist(),
         "coef": model.coef_.tolist(),
         "intercept": model.intercept_.tolist(),
         "scaler_mean": scaler.mean_.tolist(),
         "scaler_scale": scaler.scale_.tolist(),
-        "temperature": float(temperature),
+        "temperature": float(selected_temperature),
+        "artifact_metadata": imputer_metrics["artifact_metadata"],
     }
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
     with open(output_path, "w", encoding="utf-8") as f:
         json.dump(artifact, f, indent=2)
-    return artifact
+    return artifact, imputer_metrics
 
 
 def train_fhx_prior_artifact(pima_path=PIMA_PATH, output_path=FHX_IMPUTER_PATH, laplace_alpha=1.0):
@@ -251,11 +423,13 @@ def train_fhx_prior_artifact(pima_path=PIMA_PATH, output_path=FHX_IMPUTER_PATH, 
     fallback = [round(1.0 - global_yes, 8), round(global_yes, 8)]
 
     artifact = {
+        "artifact_metadata_version": ARTIFACT_METADATA_VERSION,
         "feature_key": "BMI_bucket,Age_bucket,BP_bucket",
         "laplace_alpha": float(laplace_alpha),
         "fallback": fallback,
         "table": table,
-        "target": "FamilyHistoryProxy",
+        "target": "FamilyHxProxy",
+        "note": "Fallback prior for FamilyHxProxy; not the primary calibrated model artifact.",
     }
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
     with open(output_path, "w", encoding="utf-8") as f:
@@ -269,36 +443,75 @@ def train_fhx_model_artifact(
     temperature=1.0,
     fallback_prior_output_path=FHX_IMPUTER_PATH,
 ):
-    df = _prepare_pima_for_imputation(pima_path)
-    x = df[["BMI", "Age", "bp_high"]].to_numpy(dtype=float)
-    y = df["family_hx_proxy"].to_numpy(dtype=int)
+    split_frames = split_pima_train_validation_holdout(pima_path)
+    train_df = _rename_imputation_frame(split_frames["train"].copy())
+    validation_df = _rename_imputation_frame(split_frames["validation"].copy())
+    holdout_df = _rename_imputation_frame(split_frames["holdout"].copy())
 
-    scaler = StandardScaler()
-    x_scaled = scaler.fit_transform(x)
-    model = LogisticRegression(max_iter=2000, solver="lbfgs", random_state=42)
-    model.fit(x_scaled, y)
+    feature_order = ["BMI", "Age", "BPHigh"]
+    train_x = train_df[["BMI", "Age", "bp_high"]].to_numpy(dtype=float)
+    train_y = train_df["family_hx_proxy"].to_numpy(dtype=int)
+    validation_x = validation_df[["BMI", "Age", "bp_high"]].to_numpy(dtype=float)
+    validation_y = validation_df["family_hx_proxy"].to_numpy(dtype=int)
+    holdout_x = holdout_df[["BMI", "Age", "bp_high"]].to_numpy(dtype=float)
+    holdout_y = holdout_df["family_hx_proxy"].to_numpy(dtype=int)
 
-    oof_probs = _oof_binary_probs(x, y)
-    metrics = {
-        "feature_order": ["BMI", "Age", "BPHigh"],
-        "target": "FamilyHistoryProxy",
-        "evaluation_protocol": "5-fold_stratified_oof",
-        "note": "Family history is a proxy target derived from DiabetesPedigreeFunction >= 0.5, not true recovered family history.",
-        "log_loss": round(float(log_loss(y, np.column_stack([1.0 - oof_probs, oof_probs]), labels=[0, 1])), 6),
-        "brier_binary": round(float(brier_score_loss(y, oof_probs)), 6),
-        "roc_auc": round(float(roc_auc_score(y, oof_probs)), 6),
-        "reliability_yes": _reliability_bins_binary(y, oof_probs),
+    scaler, model = _fit_binary_logistic(train_x, train_y)
+    validation_logits = (scaler.transform(validation_x) @ _as_binary_coef(model).T + _as_binary_intercept(model)).ravel()
+    selected_temperature = _select_binary_temperature(validation_logits, validation_y)
+    holdout_logits = (scaler.transform(holdout_x) @ _as_binary_coef(model).T + _as_binary_intercept(model)).ravel()
+    holdout_probs = _binary_probs_from_logits(holdout_logits, selected_temperature)
+    train_oof_probs = _oof_binary_probs(train_x, train_y)
+
+    imputer_metrics = {
+        "feature_order": feature_order,
+        "target": "FamilyHxProxy",
+        "evaluation_protocol": "train_fit_validation_temperature_holdout_report",
+        "calibration_method": "temperature_scaling",
+        "selected_temperature": round(float(selected_temperature), 6),
+        "note": "FamilyHxProxy is derived from DiabetesPedigreeFunction >= 0.5 and is not true recovered family history.",
+        "oof_training_metrics": {
+            "evaluation_protocol": "5-fold_stratified_oof_on_train_split",
+            "log_loss": round(float(log_loss(train_y, np.column_stack([1.0 - train_oof_probs, train_oof_probs]), labels=[0, 1])), 6),
+            "brier_binary": round(float(brier_score_loss(train_y, train_oof_probs)), 6),
+            "roc_auc": round(float(roc_auc_score(train_y, train_oof_probs)), 6),
+        },
+        "holdout_metrics": {
+            "log_loss": round(float(log_loss(holdout_y, np.column_stack([1.0 - holdout_probs, holdout_probs]), labels=[0, 1])), 6),
+            "brier_binary": round(float(brier_score_loss(holdout_y, holdout_probs)), 6),
+            "roc_auc": round(float(roc_auc_score(holdout_y, holdout_probs)), 6),
+        },
+        "imputer_calibration_overall": {
+            **_binary_calibration_block(holdout_y, holdout_probs),
+            "metric_target": "FamilyHxProxyYes",
+        },
+        "imputer_calibration_by_group": _build_group_calibration(
+            holdout_y,
+            holdout_probs,
+            holdout_df["age_bucket"].to_numpy(dtype=int),
+            {idx: label for idx, label in enumerate(AGE_BUCKET_LABELS)},
+        ),
+        "artifact_metadata": _build_artifact_metadata(
+            train_df,
+            validation_df,
+            holdout_df,
+            calibration_method="temperature_scaling",
+            temperature=selected_temperature,
+            target_name="FamilyHxProxy",
+            feature_order=feature_order,
+        ),
     }
-    _update_metrics(_artifact_metrics_path(output_path), "family_hx_proxy", metrics)
 
     artifact = {
-        "feature_order": ["BMI", "Age", "BPHigh"],
+        "artifact_metadata_version": ARTIFACT_METADATA_VERSION,
+        "feature_order": feature_order,
         "coef": _as_binary_coef(model).tolist(),
         "intercept": _as_binary_intercept(model).tolist(),
         "scaler_mean": scaler.mean_.tolist(),
         "scaler_scale": scaler.scale_.tolist(),
-        "temperature": float(temperature),
-        "target": "FamilyHistoryProxy",
+        "temperature": float(selected_temperature),
+        "target": "FamilyHxProxy",
+        "artifact_metadata": imputer_metrics["artifact_metadata"],
     }
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
     with open(output_path, "w", encoding="utf-8") as f:
@@ -313,13 +526,13 @@ def train_fhx_model_artifact(
                     "laplace_alpha": 1.0,
                     "fallback": prior_payload["fallback"],
                     "table": prior_payload["table"],
-                    "target": "FamilyHistoryProxy",
-                    "note": "Fallback prior for the family-history proxy model.",
+                    "target": "FamilyHxProxy",
+                    "note": "Fallback prior for the FamilyHxProxy model.",
                 },
                 f,
                 indent=2,
             )
-    return artifact
+    return artifact, imputer_metrics
 
 
 def train_and_save_imputation_artifacts(
@@ -332,22 +545,32 @@ def train_and_save_imputation_artifacts(
     fhx_temperature=1.0,
 ):
     os.makedirs(OUTPUTS_DIR, exist_ok=True)
-    _save_calibration_metrics(metrics_output_path, {})
-    glucose_artifact = train_glucose_imputer_artifact(
+    glucose_artifact, glucose_metrics = train_glucose_imputer_artifact(
         pima_path=pima_path,
         output_path=glucose_output_path,
         temperature=glucose_temperature,
     )
-    fhx_model_artifact = train_fhx_model_artifact(
+    fhx_model_artifact, fhx_metrics = train_fhx_model_artifact(
         pima_path=pima_path,
         output_path=fhx_model_output_path,
         temperature=fhx_temperature,
         fallback_prior_output_path=fhx_output_path,
     )
     fhx_artifact = train_fhx_prior_artifact(pima_path=pima_path, output_path=fhx_output_path)
-    if metrics_output_path != _artifact_metrics_path(glucose_output_path):
-        payload = _load_or_create_metrics(_artifact_metrics_path(glucose_output_path))
-        _save_calibration_metrics(metrics_output_path, payload)
+    metrics_payload = {
+        "artifact_metadata_version": ARTIFACT_METADATA_VERSION,
+        "generated_at_utc": datetime.utcnow().replace(microsecond=0).isoformat() + "Z",
+        "training_data": {
+            "dataset": "Pima_Indians_Diabetes",
+            "split_protocol": "train_validation_holdout_case_control",
+            "split_seed": int(PIMA_SPLIT_SEED),
+            "groups_reported": {"age_bucket": list(AGE_BUCKET_LABELS)},
+            "sex_group_available": False,
+        },
+        "glucose": glucose_metrics,
+        "family_hx_proxy": fhx_metrics,
+    }
+    _save_calibration_metrics(metrics_output_path, metrics_payload)
     return {"glucose": glucose_artifact, "family_hx_proxy_model": fhx_model_artifact, "family_hx_prior": fhx_artifact}
 
 

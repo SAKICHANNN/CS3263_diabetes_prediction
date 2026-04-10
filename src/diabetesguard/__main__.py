@@ -16,7 +16,6 @@ def main():
         "--fairness-mode",
         default="observed_only_equalized_fnr",
         choices=[
-            "leakage_sim",
             "observed_only",
             "observed_only_equalized_fnr",
             "marginalise",

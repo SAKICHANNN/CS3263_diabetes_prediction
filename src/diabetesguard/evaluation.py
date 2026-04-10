@@ -684,13 +684,14 @@ def _partition_scored_group_for_nested_audit(
 
 def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=30, mi_seed=4242):
     valid_modes = {
-        "leakage_sim",
         "observed_only",
         "observed_only_equalized_fnr",
         "marginalise",
         "conditional_soft_impute",
         "conditional_multiple_impute",
     }
+    if primary_mode == "leakage_sim":
+        raise ValueError("leakage_sim is restricted to internal debugging and cannot be used as a public fairness reporting mode.")
     if primary_mode not in valid_modes:
         raise ValueError(f"Unknown fairness mode: {primary_mode}")
 
@@ -1289,10 +1290,6 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
     soft_mode["model_variant"] = "full_bn"
     soft_mode["imputer_covariates"] = imputer_covariates
 
-    leakage_mode = _eval_mode("leakage_sim", full_threshold, "not_applicable_fixed_rule", leakage_rng=np.random.default_rng(42))
-    leakage_mode["global_threshold"] = round(float(full_threshold), 6)
-    leakage_mode["model_variant"] = "full_bn"
-
     mi_draws = max(int(mi_draws), 1)
     mi_draw_results = []
     mi_draw_seeds = []
@@ -1307,7 +1304,6 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
     mi_mode["imputer_covariates"] = imputer_covariates
 
     all_modes = {
-        "leakage_sim": leakage_mode,
         "observed_only": observed_mode,
         "observed_only_equalized_fnr": observed_eo_mode,
         "observed_only_equalized_fnr_single_seed_nested": observed_eo_single_seed_nested_mode,
@@ -1317,7 +1313,6 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
         "conditional_soft_impute": soft_mode,
         "conditional_multiple_impute": mi_mode,
     }
-    all_modes["leakage_sim"]["valid_for_reporting"] = False
     all_modes["observed_only"]["valid_for_reporting"] = True
     all_modes["observed_only_equalized_fnr"]["valid_for_reporting"] = True
     all_modes["observed_only_equalized_fnr_single_seed_nested"]["valid_for_reporting"] = False
