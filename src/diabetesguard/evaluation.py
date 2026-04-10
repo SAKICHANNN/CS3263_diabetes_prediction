@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 import os
 from collections import Counter
@@ -12,7 +13,7 @@ from sklearn.metrics import average_precision_score, brier_score_loss
 from .datasets import pima_frame_to_cases, split_pima_train_validation_holdout
 from .features import BRFSS_AGE_MIDPOINT, HIGHBP_TO_DIASTOLIC_PROXY
 from .imputation import ensure_imputers_ready
-from .paths import BRFSS_PATH, MUSTAFA_PATH
+from .paths import BRFSS_PATH, IMPUTER_METRICS_PATH, MUSTAFA_PATH
 
 
 DEFAULT_THRESHOLD_BASELINE = 0.40
@@ -408,6 +409,7 @@ def _family_hx_proxy_probs(fhx_estimator, bmi, age, bp_high_flag, glucose_bucket
 
 
 def _infer_with_soft_imputation(bn, base_evidence, glucose_probs, fhx_estimator, bmi, age, bp_high_flag, model_variant="full_bn"):
+    joint_terms = []
     p_yes = 0.0
     for g_idx in range(len(glucose_probs)):
         fhx_probs = _family_hx_proxy_probs(fhx_estimator, bmi=bmi, age=age, bp_high_flag=bp_high_flag, glucose_bucket=g_idx)
@@ -416,8 +418,33 @@ def _infer_with_soft_imputation(bn, base_evidence, glucose_probs, fhx_estimator,
             if weight <= 0:
                 continue
             evidence = {**base_evidence, "Glucose": g_idx, "FamilyHx": fh_idx}
-            p_yes += weight * bn.infer(evidence, compute_drivers=False, model_variant=model_variant)["p_yes"]
+            inferred = float(bn.infer(evidence, compute_drivers=False, model_variant=model_variant)["p_yes"])
+            joint_terms.append((weight, inferred))
+    total_weight = sum(weight for weight, _ in joint_terms)
+    if total_weight <= 0:
+        return float(bn.infer(base_evidence, compute_drivers=False, model_variant=model_variant)["p_yes"])
+    for weight, inferred in joint_terms:
+        p_yes += (weight / total_weight) * inferred
     return float(p_yes)
+
+
+def _load_imputer_guardrails():
+    if not os.path.exists(IMPUTER_METRICS_PATH):
+        return {"warnings": []}
+    with open(IMPUTER_METRICS_PATH, "r", encoding="utf-8") as f:
+        payload = json.load(f)
+    warnings = []
+    shift = payload.get("cross_domain_shift_diagnostics", {}).get("BRFSS_2015", {})
+    if shift.get("warning"):
+        warnings.append("Cross-domain covariate shift warning is active for Pima-to-BRFSS imputation transfer.")
+    training_data = payload.get("training_data", {})
+    if not training_data.get("sex_group_available", True):
+        warnings.append("Imputer calibration is unavailable for male subgroups because the Pima training source does not provide matched sex coverage.")
+    return {
+        "warnings": warnings,
+        "cross_domain_shift": shift,
+        "reporting_guardrails": payload.get("reporting_guardrails", {}),
+    }
 
 
 def _compute_confusion_from_scores(rows, threshold):
@@ -753,6 +780,7 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
     brfss["label"] = (brfss.Diabetes_012 == 2).astype(int)
     brfss["age_group"] = pd.cut(brfss.Age, bins=[0, 4, 9, 13], labels=["Young", "Middle", "Senior"])
     glucose_imputer, fhx_model, fhx_prior = ensure_imputers_ready()
+    imputer_guardrails = _load_imputer_guardrails()
     fhx_estimator = fhx_model if fhx_model is not None else fhx_prior
     imputer_covariates = {
         "glucose": ["BMI", "Age", "HighBP"],
@@ -1314,6 +1342,9 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
         "family_hx_dependency_model": "P(FamilyHxProxy|GlucoseBucket,BMI bucket,Age bucket,BPHigh)",
         "proxy_uncertainty_policy": "shrink_to_train_prior_plus_ood_guard",
     }
+    soft_mode["warnings"] = list(imputer_guardrails.get("warnings", []))
+    soft_mode["cross_domain_shift"] = imputer_guardrails.get("cross_domain_shift", {})
+    soft_mode["reporting_guardrails"] = imputer_guardrails.get("reporting_guardrails", {})
 
     mi_draws = max(int(mi_draws), 1)
     mi_draw_results = []
@@ -1332,6 +1363,9 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
         "family_hx_dependency_model": "P(FamilyHxProxy|GlucoseBucket,BMI bucket,Age bucket,BPHigh)",
         "proxy_uncertainty_policy": "shrink_to_train_prior_plus_ood_guard",
     }
+    mi_mode["warnings"] = list(imputer_guardrails.get("warnings", []))
+    mi_mode["cross_domain_shift"] = imputer_guardrails.get("cross_domain_shift", {})
+    mi_mode["reporting_guardrails"] = imputer_guardrails.get("reporting_guardrails", {})
 
     all_modes = {
         "observed_only": observed_mode,
@@ -1349,8 +1383,8 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
     all_modes["observed_only_equalized_fnr_repeated_dev"]["valid_for_reporting"] = False
     all_modes["observed_only_equalized_fnr_single_split"]["valid_for_reporting"] = False
     all_modes["marginalise"]["valid_for_reporting"] = True
-    all_modes["conditional_soft_impute"]["valid_for_reporting"] = True
-    all_modes["conditional_multiple_impute"]["valid_for_reporting"] = True
+    all_modes["conditional_soft_impute"]["valid_for_reporting"] = False
+    all_modes["conditional_multiple_impute"]["valid_for_reporting"] = False
 
     primary = all_modes[primary_mode]
     return {**primary, "fairness_mode": primary_mode, "imputer_covariates": imputer_covariates, "mode_comparison": all_modes}

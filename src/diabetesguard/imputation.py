@@ -17,7 +17,7 @@ from .features import AGE_BUCKET_LABELS, BMI_BUCKET_LABELS, BRFSS_AGE_MIDPOINT, 
 from .paths import BRFSS_PATH, FHX_IMPUTER_PATH, FHX_MODEL_PATH, GLUCOSE_IMPUTER_PATH, IMPUTER_METRICS_PATH, OUTPUTS_DIR, PIMA_PATH
 
 
-ARTIFACT_METADATA_VERSION = "imputer_metrics_v3"
+ARTIFACT_METADATA_VERSION = "imputer_metrics_v4"
 IMPUTER_FEATURE_COLUMNS = ["BMI", "Age", "BPHigh"]
 TEMPERATURE_GRID = [round(float(val), 2) for val in np.linspace(0.6, 2.4, 19)]
 PROXY_UNCERTAINTY_SHRINK = 0.25
@@ -25,6 +25,7 @@ MODEL_PRIOR_BLEND = 0.30
 CONDITIONAL_PRIOR_BLEND = 0.60
 OOD_BASE_MIX = 0.20
 OOD_MAX_MIX = 0.65
+OOD_TAIL_SCALE = 0.15
 
 
 def _now_utc_iso():
@@ -50,11 +51,29 @@ def _safe_std(value):
     return max(float(value), 1e-6)
 
 
-def _shrink_probs(probs, fallback, weight):
-    probs = _normalise_probs(probs)
+def _validate_bp_high_flag(bp_high_flag):
+    value = float(bp_high_flag)
+    if value not in {0.0, 1.0}:
+        raise ValueError(f"bp_high_flag must be binary 0/1, got {bp_high_flag!r}")
+    return int(value)
+
+
+def _mix_prob_sources(prob_sources, fallback):
     fallback = _normalise_probs(fallback)
-    mix = min(max(float(weight), 0.0), 1.0)
-    return _normalise_probs((1.0 - mix) * probs + mix * fallback)
+    total_weight = 0.0
+    blended = np.zeros_like(fallback, dtype=float)
+    applied_weights = {}
+    for name, (weight, probs) in prob_sources.items():
+        applied_weight = min(max(float(weight), 0.0), 1.0)
+        if applied_weight <= 0:
+            continue
+        blended += applied_weight * _normalise_probs(probs)
+        total_weight += applied_weight
+        applied_weights[name] = round(applied_weight, 6)
+    residual = max(0.0, 1.0 - total_weight)
+    blended += residual * fallback
+    applied_weights["fallback"] = round(float(residual), 6)
+    return _normalise_probs(blended), applied_weights
 
 
 def _build_feature_profile(df):
@@ -67,6 +86,10 @@ def _build_feature_profile(df):
             "max": round(float(np.max(arr)), 6),
             "mean": round(float(np.mean(arr)), 6),
             "std": round(float(np.std(arr, ddof=0)), 6),
+            "q10": round(float(np.quantile(arr, 0.10)), 6),
+            "q25": round(float(np.quantile(arr, 0.25)), 6),
+            "q75": round(float(np.quantile(arr, 0.75)), 6),
+            "q90": round(float(np.quantile(arr, 0.90)), 6),
             "quantiles": quantiles,
         }
     return profile
@@ -74,28 +97,38 @@ def _build_feature_profile(df):
 
 def _ood_guard_diagnostics(feature_values, feature_profile):
     outside_support = {}
-    z_scores = {}
+    tail_scores = {}
     outside_count = 0
-    max_z = 0.0
+    max_tail_score = 0.0
     for column, value in feature_values.items():
         stats = feature_profile[column]
         outside = bool(float(value) < float(stats["min"]) or float(value) > float(stats["max"]))
-        z_score = abs(float(value) - float(stats["mean"])) / _safe_std(stats["std"])
         outside_support[column] = outside
-        z_scores[column] = round(float(z_score), 6)
         outside_count += int(outside)
-        max_z = max(max_z, float(z_score))
+        if column == "BPHigh":
+            tail_score = 0.0
+        else:
+            central_span = max(float(stats["q90"]) - float(stats["q10"]), 1e-6)
+            if float(value) < float(stats["q10"]):
+                tail_score = (float(stats["q10"]) - float(value)) / central_span
+            elif float(value) > float(stats["q90"]):
+                tail_score = (float(value) - float(stats["q90"])) / central_span
+            else:
+                tail_score = 0.0
+        tail_scores[column] = round(float(tail_score), 6)
+        max_tail_score = max(max_tail_score, float(tail_score))
     mix = 0.0
     if outside_count > 0:
         mix += min(OOD_BASE_MIX * outside_count, 0.45)
-    if max_z > 3.0:
-        mix += min(0.10 * (max_z - 3.0), 0.20)
+    if max_tail_score > 0.0:
+        mix += min(OOD_TAIL_SCALE * max_tail_score, 0.20)
     return {
         "outside_support": outside_support,
-        "z_scores": z_scores,
+        "tail_scores": tail_scores,
         "outside_support_count": int(outside_count),
-        "max_abs_z": round(float(max_z), 6),
+        "max_tail_score": round(float(max_tail_score), 6),
         "mix_weight": round(float(min(mix, OOD_MAX_MIX)), 6),
+        "method": "support_plus_quantile_tail_guard",
     }
 
 
@@ -299,11 +332,24 @@ def _build_fhx_prior_tables(df, laplace_alpha=1.0):
 
     global_yes = float(df["family_hx_proxy"].mean())
     fallback = [round(1.0 - global_yes, 8), round(global_yes, 8)]
+    unconditional_total_cells = len(BMI_BUCKET_LABELS) * len(AGE_BUCKET_LABELS) * 2
+    conditional_total_cells = 4 * len(BMI_BUCKET_LABELS) * len(AGE_BUCKET_LABELS) * 2
     return {
         "table": unconditional_table,
         "conditional_table": conditional_table,
         "glucose_fallbacks": glucose_fallbacks,
         "fallback": fallback,
+        "coverage": {
+            "unconditional_cells_observed": int(len(unconditional_table)),
+            "unconditional_cells_total": int(unconditional_total_cells),
+            "unconditional_coverage_rate": round(float(len(unconditional_table) / unconditional_total_cells), 6),
+            "conditional_cells_observed": int(len(conditional_table)),
+            "conditional_cells_total": int(conditional_total_cells),
+            "conditional_coverage_rate": round(float(len(conditional_table) / conditional_total_cells), 6),
+            "glucose_fallback_cells_observed": int(len(glucose_fallbacks)),
+            "glucose_fallback_cells_total": 4,
+            "glucose_fallback_coverage_rate": round(float(len(glucose_fallbacks) / 4.0), 6),
+        },
     }
 
 
@@ -406,6 +452,87 @@ def _cross_domain_shift_diagnostics(train_df):
     }
 
 
+def _fhx_unconditional_lookup(prior_payload, bmi_bucket, age_bucket, bp_high_flag):
+    bp_high = _validate_bp_high_flag(bp_high_flag)
+    key = f"b{int(bmi_bucket)}_a{int(age_bucket)}_h{bp_high}"
+    if key in prior_payload["table"]:
+        return _normalise_probs(prior_payload["table"][key]), "direct_unconditional"
+    return _normalise_probs(prior_payload["fallback"]), "global_fallback"
+
+
+def _fhx_conditional_lookup(prior_payload, glucose_bucket, bmi_bucket, age_bucket, bp_high_flag):
+    bp_high = _validate_bp_high_flag(bp_high_flag)
+    conditional_key = f"g{int(glucose_bucket)}_b{int(bmi_bucket)}_a{int(age_bucket)}_h{bp_high}"
+    if conditional_key in prior_payload["conditional_table"]:
+        return _normalise_probs(prior_payload["conditional_table"][conditional_key]), "direct_conditional"
+    glucose_key = str(int(glucose_bucket))
+    if glucose_key in prior_payload["glucose_fallbacks"]:
+        return _normalise_probs(prior_payload["glucose_fallbacks"][glucose_key]), "glucose_fallback"
+    probs, _ = _fhx_unconditional_lookup(prior_payload, bmi_bucket, age_bucket, bp_high)
+    return probs, "unconditional_fallback"
+
+
+def _safe_binary_auc(y_true, y_prob):
+    y_true = np.asarray(y_true, dtype=int)
+    if np.unique(y_true).size < 2:
+        return None
+    return round(float(roc_auc_score(y_true, y_prob)), 6)
+
+
+def _evaluate_fhx_prior_tables(prior_payload, holdout_df):
+    unconditional_probs = []
+    conditional_probs = []
+    y_true = holdout_df["family_hx_proxy"].to_numpy(dtype=int)
+    source_counter = {"direct_conditional": 0, "glucose_fallback": 0, "unconditional_fallback": 0}
+    unconditional_source_counter = {"direct_unconditional": 0, "global_fallback": 0}
+    for _, row in holdout_df.iterrows():
+        unconditional_prob, unconditional_source = _fhx_unconditional_lookup(
+            prior_payload,
+            bmi_bucket=int(row["bmi_bucket"]),
+            age_bucket=int(row["age_bucket"]),
+            bp_high_flag=int(row["BPHigh"]),
+        )
+        conditional_prob, source = _fhx_conditional_lookup(
+            prior_payload,
+            glucose_bucket=int(row["glucose_bucket"]),
+            bmi_bucket=int(row["bmi_bucket"]),
+            age_bucket=int(row["age_bucket"]),
+            bp_high_flag=int(row["BPHigh"]),
+        )
+        unconditional_probs.append(float(unconditional_prob[1]))
+        conditional_probs.append(float(conditional_prob[1]))
+        unconditional_source_counter[unconditional_source] += 1
+        source_counter[source] += 1
+
+    unconditional_probs = np.asarray(unconditional_probs, dtype=float)
+    conditional_probs = np.asarray(conditional_probs, dtype=float)
+    n_rows = max(len(holdout_df), 1)
+    return {
+        "holdout_prior_metrics": {
+            "unconditional_prior": {
+                "log_loss": round(float(log_loss(y_true, np.column_stack([1.0 - unconditional_probs, unconditional_probs]), labels=[0, 1])), 6),
+                "brier_binary": round(float(brier_score_loss(y_true, unconditional_probs)), 6),
+                "roc_auc": _safe_binary_auc(y_true, unconditional_probs),
+            },
+            "conditional_prior": {
+                "log_loss": round(float(log_loss(y_true, np.column_stack([1.0 - conditional_probs, conditional_probs]), labels=[0, 1])), 6),
+                "brier_binary": round(float(brier_score_loss(y_true, conditional_probs)), 6),
+                "roc_auc": _safe_binary_auc(y_true, conditional_probs),
+            },
+        },
+        "holdout_lookup_usage": {
+            "conditional_sources": {
+                key: {"count": int(value), "rate": round(float(value / n_rows), 6)} for key, value in source_counter.items()
+            },
+            "unconditional_sources": {
+                key: {"count": int(value), "rate": round(float(value / n_rows), 6)} for key, value in unconditional_source_counter.items()
+            },
+            "warning": bool(source_counter["direct_conditional"] / n_rows < 0.5),
+            "warning_reason": "conditional_table_direct_hit_rate_below_50pct" if source_counter["direct_conditional"] / n_rows < 0.5 else None,
+        },
+    }
+
+
 def _build_artifact_metadata(train_df, validation_df, holdout_df, calibration_method, temperature, target_name, feature_order, feature_profile):
     return {
         "artifact_metadata_version": ARTIFACT_METADATA_VERSION,
@@ -444,6 +571,8 @@ def _required_keys(kind):
             "conditional_table",
             "table",
             "glucose_fallbacks",
+            "coverage",
+            "holdout_evaluation",
             "proxy_uncertainty_shrink",
             "artifact_metadata",
         }
@@ -455,12 +584,14 @@ def _required_keys(kind):
             "table",
             "conditional_table",
             "glucose_fallbacks",
+            "coverage",
+            "holdout_evaluation",
             "feature_profile",
             "proxy_uncertainty_shrink",
             "artifact_metadata",
         }
     if kind == "metrics":
-        return {"artifact_metadata_version", "generated_at_utc", "training_data", "glucose", "family_hx_proxy", "cross_domain_shift_diagnostics"}
+        return {"artifact_metadata_version", "generated_at_utc", "training_data", "glucose", "family_hx_proxy", "cross_domain_shift_diagnostics", "reporting_guardrails"}
     raise ValueError(f"Unknown artifact kind: {kind}")
 
 
@@ -493,7 +624,8 @@ class GlucoseImputer:
     temperature: float = 1.0
 
     def predict_proba(self, bmi, age, bp_high_flag):
-        x = np.array([[float(bmi), float(age), float(bp_high_flag)]], dtype=float)
+        bp_high = _validate_bp_high_flag(bp_high_flag)
+        x = np.array([[float(bmi), float(age), float(bp_high)]], dtype=float)
         x_scaled = (x - self.scaler_mean) / np.maximum(self.scaler_scale, 1e-6)
         logits = (x_scaled @ self.coef.T + self.intercept) / max(float(self.temperature), 1e-6)
         probs_raw = _softmax(logits[0])
@@ -502,8 +634,9 @@ class GlucoseImputer:
         for idx, cls in enumerate(self.classes.astype(int)):
             probs[cls] = probs_raw[idx]
 
-        diagnostics = _ood_guard_diagnostics({"BMI": float(bmi), "Age": float(age), "BPHigh": float(bp_high_flag)}, self.feature_profile)
-        return _shrink_probs(probs, self.fallback_probs, diagnostics["mix_weight"])
+        diagnostics = _ood_guard_diagnostics({"BMI": float(bmi), "Age": float(age), "BPHigh": float(bp_high)}, self.feature_profile)
+        blended, _ = _mix_prob_sources({"model": (1.0 - diagnostics["mix_weight"], probs)}, self.fallback_probs)
+        return blended
 
 
 @dataclass
@@ -516,7 +649,8 @@ class FamilyHxPrior:
     proxy_uncertainty_shrink: float = PROXY_UNCERTAINTY_SHRINK
 
     def _base_key(self, bmi, age, bp_high_flag):
-        return f"b{bucket_bmi(float(bmi))}_a{bucket_age(float(age))}_h{int(bp_high_flag)}"
+        bp_high = _validate_bp_high_flag(bp_high_flag)
+        return f"b{bucket_bmi(float(bmi))}_a{bucket_age(float(age))}_h{bp_high}"
 
     def _conditional_key(self, glucose_bucket, bmi, age, bp_high_flag):
         return f"g{int(glucose_bucket)}_{self._base_key(bmi, age, bp_high_flag)}"
@@ -527,8 +661,10 @@ class FamilyHxPrior:
 
     def predict_proba(self, bmi, age, bp_high_flag):
         probs = self._unconditional_probs(bmi, age, bp_high_flag)
-        diagnostics = _ood_guard_diagnostics({"BMI": float(bmi), "Age": float(age), "BPHigh": float(bp_high_flag)}, self.feature_profile)
-        return _shrink_probs(probs, self.fallback, diagnostics["mix_weight"])
+        bp_high = _validate_bp_high_flag(bp_high_flag)
+        diagnostics = _ood_guard_diagnostics({"BMI": float(bmi), "Age": float(age), "BPHigh": float(bp_high)}, self.feature_profile)
+        blended, _ = _mix_prob_sources({"unconditional_prior": (1.0 - diagnostics["mix_weight"], probs)}, self.fallback)
+        return blended
 
     def predict_proba_given_glucose(self, bmi, age, bp_high_flag, glucose_bucket):
         conditional_key = self._conditional_key(glucose_bucket, bmi, age, bp_high_flag)
@@ -537,9 +673,16 @@ class FamilyHxPrior:
             self.glucose_fallbacks.get(str(int(glucose_bucket)), self._unconditional_probs(bmi, age, bp_high_flag).tolist()),
         )
         unconditional_probs = self._unconditional_probs(bmi, age, bp_high_flag)
-        probs = _shrink_probs(conditional_probs, unconditional_probs, self.proxy_uncertainty_shrink)
-        diagnostics = _ood_guard_diagnostics({"BMI": float(bmi), "Age": float(age), "BPHigh": float(bp_high_flag)}, self.feature_profile)
-        return _shrink_probs(probs, self.fallback, diagnostics["mix_weight"])
+        bp_high = _validate_bp_high_flag(bp_high_flag)
+        diagnostics = _ood_guard_diagnostics({"BMI": float(bmi), "Age": float(age), "BPHigh": float(bp_high)}, self.feature_profile)
+        probs, _ = _mix_prob_sources(
+            {
+                "conditional_prior": (1.0 - self.proxy_uncertainty_shrink - diagnostics["mix_weight"], conditional_probs),
+                "unconditional_prior": (self.proxy_uncertainty_shrink, unconditional_probs),
+            },
+            self.fallback,
+        )
+        return probs
 
 
 @dataclass
@@ -557,13 +700,15 @@ class FamilyHxProxyModel:
     temperature: float = 1.0
 
     def _base_key(self, bmi, age, bp_high_flag):
-        return f"b{bucket_bmi(float(bmi))}_a{bucket_age(float(age))}_h{int(bp_high_flag)}"
+        bp_high = _validate_bp_high_flag(bp_high_flag)
+        return f"b{bucket_bmi(float(bmi))}_a{bucket_age(float(age))}_h{bp_high}"
 
     def _conditional_key(self, glucose_bucket, bmi, age, bp_high_flag):
         return f"g{int(glucose_bucket)}_{self._base_key(bmi, age, bp_high_flag)}"
 
     def _raw_model_probs(self, bmi, age, bp_high_flag):
-        x = np.array([[float(bmi), float(age), float(bp_high_flag)]], dtype=float)
+        bp_high = _validate_bp_high_flag(bp_high_flag)
+        x = np.array([[float(bmi), float(age), float(bp_high)]], dtype=float)
         x_scaled = (x - self.scaler_mean) / np.maximum(self.scaler_scale, 1e-6)
         logits = ((x_scaled @ self.coef.T) + self.intercept) / max(float(self.temperature), 1e-6)
         p_yes = 1.0 / (1.0 + np.exp(-logits[0, 0]))
@@ -584,19 +729,32 @@ class FamilyHxProxyModel:
     def predict_proba(self, bmi, age, bp_high_flag):
         base_probs = self._raw_model_probs(bmi, age, bp_high_flag)
         lookup_probs = self._lookup_unconditional(bmi, age, bp_high_flag)
-        probs = _shrink_probs(base_probs, lookup_probs, MODEL_PRIOR_BLEND)
-        probs = _shrink_probs(probs, lookup_probs, self.proxy_uncertainty_shrink)
-        diagnostics = _ood_guard_diagnostics({"BMI": float(bmi), "Age": float(age), "BPHigh": float(bp_high_flag)}, self.feature_profile)
-        return _shrink_probs(probs, self.fallback, diagnostics["mix_weight"])
+        bp_high = _validate_bp_high_flag(bp_high_flag)
+        diagnostics = _ood_guard_diagnostics({"BMI": float(bmi), "Age": float(age), "BPHigh": float(bp_high)}, self.feature_profile)
+        probs, _ = _mix_prob_sources(
+            {
+                "model": (1.0 - MODEL_PRIOR_BLEND - self.proxy_uncertainty_shrink - diagnostics["mix_weight"], base_probs),
+                "unconditional_prior": (MODEL_PRIOR_BLEND + self.proxy_uncertainty_shrink, lookup_probs),
+            },
+            self.fallback,
+        )
+        return probs
 
     def predict_proba_given_glucose(self, bmi, age, bp_high_flag, glucose_bucket):
         base_probs = self._raw_model_probs(bmi, age, bp_high_flag)
         conditional_probs = self._lookup_conditional(bmi, age, bp_high_flag, glucose_bucket)
         unconditional_probs = self._lookup_unconditional(bmi, age, bp_high_flag)
-        probs = _shrink_probs(base_probs, conditional_probs, CONDITIONAL_PRIOR_BLEND)
-        probs = _shrink_probs(probs, unconditional_probs, self.proxy_uncertainty_shrink)
-        diagnostics = _ood_guard_diagnostics({"BMI": float(bmi), "Age": float(age), "BPHigh": float(bp_high_flag)}, self.feature_profile)
-        return _shrink_probs(probs, self.fallback, diagnostics["mix_weight"])
+        bp_high = _validate_bp_high_flag(bp_high_flag)
+        diagnostics = _ood_guard_diagnostics({"BMI": float(bmi), "Age": float(age), "BPHigh": float(bp_high)}, self.feature_profile)
+        probs, _ = _mix_prob_sources(
+            {
+                "model": (1.0 - CONDITIONAL_PRIOR_BLEND - self.proxy_uncertainty_shrink - diagnostics["mix_weight"], base_probs),
+                "conditional_prior": (CONDITIONAL_PRIOR_BLEND, conditional_probs),
+                "unconditional_prior": (self.proxy_uncertainty_shrink, unconditional_probs),
+            },
+            self.fallback,
+        )
+        return probs
 
 
 def train_glucose_imputer_artifact(pima_path=PIMA_PATH, output_path=GLUCOSE_IMPUTER_PATH, temperature=1.0):
@@ -636,6 +794,7 @@ def train_glucose_imputer_artifact(pima_path=PIMA_PATH, output_path=GLUCOSE_IMPU
         "metric_priority": {"primary": "holdout_metrics", "secondary": "oof_training_metrics"},
         "oof_training_metrics": {
             "evaluation_protocol": "5-fold_stratified_oof_on_train_split",
+            "development_only": True,
             "log_loss": round(float(log_loss(train_y, train_oof_probs, labels=[0, 1, 2, 3])), 6),
             "brier_multiclass_mse": round(float(np.mean((np.eye(4)[train_y] - train_oof_probs) ** 2)), 6),
             "high_glucose_ovr_auc": round(float(roc_auc_score((train_y >= 2).astype(int), train_oof_high_glucose)), 6),
@@ -688,6 +847,7 @@ def train_fhx_prior_artifact(pima_path=PIMA_PATH, output_path=FHX_IMPUTER_PATH, 
     holdout_df = _rename_imputation_frame(split_frames["holdout"].copy())
     feature_profile = _build_feature_profile(train_df)
     prior_payload = _build_fhx_prior_tables(train_df, laplace_alpha=laplace_alpha)
+    prior_holdout_eval = _evaluate_fhx_prior_tables(prior_payload, holdout_df)
 
     artifact = {
         "artifact_metadata_version": ARTIFACT_METADATA_VERSION,
@@ -697,6 +857,8 @@ def train_fhx_prior_artifact(pima_path=PIMA_PATH, output_path=FHX_IMPUTER_PATH, 
         "table": prior_payload["table"],
         "conditional_table": prior_payload["conditional_table"],
         "glucose_fallbacks": prior_payload["glucose_fallbacks"],
+        "coverage": prior_payload["coverage"],
+        "holdout_evaluation": prior_holdout_eval,
         "feature_profile": feature_profile,
         "proxy_uncertainty_shrink": float(PROXY_UNCERTAINTY_SHRINK),
         "target": "FamilyHxProxy",
@@ -730,6 +892,7 @@ def train_fhx_model_artifact(
     holdout_df = _rename_imputation_frame(split_frames["holdout"].copy())
     feature_profile = _build_feature_profile(train_df)
     prior_payload = _build_fhx_prior_tables(train_df, laplace_alpha=1.0)
+    prior_holdout_eval = _evaluate_fhx_prior_tables(prior_payload, holdout_df)
 
     feature_order = list(IMPUTER_FEATURE_COLUMNS)
     train_x = train_df[IMPUTER_FEATURE_COLUMNS].to_numpy(dtype=float)
@@ -759,8 +922,11 @@ def train_fhx_model_artifact(
             "runtime_policy": "probabilities are shrunk toward train-split prior and glucose-conditional lookup before downstream use",
             "proxy_uncertainty_shrink": float(PROXY_UNCERTAINTY_SHRINK),
         },
+        "prior_table_coverage": prior_payload["coverage"],
+        "prior_table_holdout_evaluation": prior_holdout_eval,
         "oof_training_metrics": {
             "evaluation_protocol": "5-fold_stratified_oof_on_train_split",
+            "development_only": True,
             "log_loss": round(float(log_loss(train_y, np.column_stack([1.0 - train_oof_probs, train_oof_probs]), labels=[0, 1])), 6),
             "brier_binary": round(float(brier_score_loss(train_y, train_oof_probs)), 6),
             "roc_auc": round(float(roc_auc_score(train_y, train_oof_probs)), 6),
@@ -800,6 +966,8 @@ def train_fhx_model_artifact(
         "table": prior_payload["table"],
         "conditional_table": prior_payload["conditional_table"],
         "glucose_fallbacks": prior_payload["glucose_fallbacks"],
+        "coverage": prior_payload["coverage"],
+        "holdout_evaluation": prior_holdout_eval,
         "feature_profile": feature_profile,
         "proxy_uncertainty_shrink": float(PROXY_UNCERTAINTY_SHRINK),
         "artifact_metadata": imputer_metrics["artifact_metadata"],
@@ -819,6 +987,8 @@ def train_fhx_model_artifact(
                     "table": prior_payload["table"],
                     "conditional_table": prior_payload["conditional_table"],
                     "glucose_fallbacks": prior_payload["glucose_fallbacks"],
+                    "coverage": prior_payload["coverage"],
+                    "holdout_evaluation": prior_holdout_eval,
                     "feature_profile": feature_profile,
                     "proxy_uncertainty_shrink": float(PROXY_UNCERTAINTY_SHRINK),
                     "target": "FamilyHxProxy",
@@ -866,6 +1036,10 @@ def train_and_save_imputation_artifacts(
             "sex_group_unavailable_reason": "Pima training data does not contain a stable male/female covariate for subgroup calibration.",
         },
         "cross_domain_shift_diagnostics": _cross_domain_shift_diagnostics(train_df),
+        "reporting_guardrails": {
+            "conditional_imputation_modes_are_sensitivity_only": True,
+            "male_subgroup_imputation_is_unsupported_for_calibration_claims": True,
+        },
         "glucose": glucose_metrics,
         "family_hx_proxy": fhx_metrics,
     }
