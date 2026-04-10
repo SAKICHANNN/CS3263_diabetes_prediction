@@ -32,6 +32,8 @@ NESTED_OBSERVED_ONLY_FAIRNESS_CONFIG = {
     "n_pos_report": 50,
     "n_neg_report": 50,
     "seed": 20260410,
+    "seed_count": 10,
+    "seed_step": 37,
 }
 
 
@@ -786,9 +788,10 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
         )
         return pooled
 
-    def _evaluate_repeated_observed_only_equalized_fnr_development():
+    def _evaluate_repeated_observed_only_equalized_fnr_development(base_seed=None):
         cfg = NESTED_OBSERVED_ONLY_FAIRNESS_CONFIG
         repeat_count = int(cfg["repeat_count"])
+        effective_seed = int(cfg["seed"] if base_seed is None else base_seed)
         partitions = {}
         for idx, group_name in enumerate(subgroup_score_pools):
             partitions[group_name] = _partition_scored_group_for_nested_audit(
@@ -802,7 +805,7 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
                 n_pos_report=int(cfg["n_pos_report"]),
                 n_neg_report=int(cfg["n_neg_report"]),
                 repeat_count=repeat_count,
-                seed=int(cfg["seed"]) + idx,
+                seed=effective_seed + idx,
             )
 
         pooled_counts = {group_name: {"tp": 0, "tn": 0, "fp": 0, "fn": 0, "n": 0} for group_name in subgroup_score_pools}
@@ -880,13 +883,15 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
                 "positive": int(cfg["final_audit_pos"]),
                 "negative": int(cfg["final_audit_neg"]),
             },
+            "seed": effective_seed,
             "model_variant": "observed_only_bn",
             "partition_payload": partitions,
         }
 
-    def _evaluate_nested_observed_only_equalized_fnr():
+    def _evaluate_nested_observed_only_equalized_fnr(base_seed=None):
         cfg = NESTED_OBSERVED_ONLY_FAIRNESS_CONFIG
-        development = _evaluate_repeated_observed_only_equalized_fnr_development()
+        effective_seed = int(cfg["seed"] if base_seed is None else base_seed)
+        development = _evaluate_repeated_observed_only_equalized_fnr_development(base_seed=effective_seed)
         frozen_thresholds = development["thresholds"]
         selection_audit_scores = {
             group_name: development["partition_payload"][group_name]["selection_audit"] for group_name in subgroup_score_pools
@@ -937,12 +942,133 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
                 "secondary_objective": "maximise_balanced_accuracy_then_minimise_max_fpr",
                 "baseline_threshold": round(float(observed_threshold), 6),
             },
+            "seed": effective_seed,
             "threshold_fit_sample": {
                 "sample_design_label": "repeated_disjoint_balanced_case_control_development_splits",
                 "note": "Subgroup thresholds are fitted only on repeated development calibration splits, can be sanity-checked on a separate selection audit, and are frozen before scoring the untouched final audit split.",
             },
             "model_variant": "observed_only_bn",
         }
+
+    def _evaluate_seed_aggregated_observed_only_equalized_fnr():
+        cfg = NESTED_OBSERVED_ONLY_FAIRNESS_CONFIG
+        seed_count = int(cfg["seed_count"])
+        seed_step = int(cfg["seed_step"])
+        base_seed = int(cfg["seed"])
+        seed_values = [base_seed + seed_step * idx for idx in range(seed_count)]
+        seed_runs = [_evaluate_nested_observed_only_equalized_fnr(base_seed=seed_value) for seed_value in seed_values]
+
+        disparity_vals = [float(run["fnr_disparity"]) for run in seed_runs]
+        overall_bal_vals = [float(run["overall"]["balanced_accuracy"]) for run in seed_runs]
+        selection_disparities = [float(run["selection_audit_result"]["fnr_disparity"]) for run in seed_runs]
+        pass_rate = float(np.mean([disparity <= 0.15 for disparity in disparity_vals]))
+
+        aggregate_groups = {}
+        group_intervals = {}
+        for group_name in seed_runs[0]["groups"]:
+            fnr_vals = [float(run["groups"][group_name]["fnr"]) for run in seed_runs]
+            fpr_vals = [float(run["groups"][group_name]["fpr"]) for run in seed_runs]
+            tp_vals = [float(run["groups"][group_name]["tp"]) for run in seed_runs]
+            tn_vals = [float(run["groups"][group_name]["tn"]) for run in seed_runs]
+            fp_vals = [float(run["groups"][group_name]["fp"]) for run in seed_runs]
+            fn_vals = [float(run["groups"][group_name]["fn"]) for run in seed_runs]
+            n_vals = [float(run["groups"][group_name]["n"]) for run in seed_runs]
+            aggregate_groups[group_name] = {
+                "tp": round(float(np.mean(tp_vals)), 3),
+                "tn": round(float(np.mean(tn_vals)), 3),
+                "fp": round(float(np.mean(fp_vals)), 3),
+                "fn": round(float(np.mean(fn_vals)), 3),
+                "fnr": round(float(np.mean(fnr_vals)), 4),
+                "fpr": round(float(np.mean(fpr_vals)), 4),
+                "n": int(round(float(np.mean(n_vals)))),
+            }
+            group_intervals[group_name] = {
+                "fnr": _summary_stats(fnr_vals),
+                "fpr": _summary_stats(fpr_vals),
+            }
+
+        overall = {
+            "accuracy": round(float(np.mean([run["overall"]["accuracy"] for run in seed_runs])), 4),
+            "sensitivity": round(float(np.mean([run["overall"]["sensitivity"] for run in seed_runs])), 4),
+            "specificity": round(float(np.mean([run["overall"]["specificity"] for run in seed_runs])), 4),
+            "balanced_accuracy": round(float(np.mean(overall_bal_vals)), 4),
+        }
+        disparity_summary = _summary_stats(disparity_vals)
+        selection_summary = _summary_stats(selection_disparities)
+        aggregate = {
+            "groups": aggregate_groups,
+            "group_intervals": group_intervals,
+            "fnr_disparity": disparity_summary["mean"],
+            "fair": disparity_summary["q975"] <= 0.15,
+            "source": "BRFSS_2015",
+            "overall": overall,
+            "overall_metadata": _balanced_sample_metadata(
+                "repeated_disjoint_balanced_case_control_development_splits_plus_selection_audit",
+                sample_design_label="seed_aggregated_untouched_balanced_case_control_final_audit",
+                report_split="multiple_random_seed_final_audit_splits",
+                note="Fairness subgroup metrics summarize multiple final-audit runs over disjoint-within-seed balanced case-control splits. Thresholds are frozen from repeated development splits for each seed, and uncertainty across seed-defined final audits is reported explicitly.",
+            ),
+            "threshold_strategy": "seed_aggregated_frozen_group_specific_thresholds",
+            "threshold_policy_type": "seed_aggregated_frozen_group_specific_thresholds",
+            "thresholds": {
+                group_name: round(float(np.mean([run["thresholds"][group_name] for run in seed_runs])), 6)
+                for group_name in aggregate_groups
+            },
+            "threshold_summary": {
+                group_name: _summary_stats([run["thresholds"][group_name] for run in seed_runs]) for group_name in aggregate_groups
+            },
+            "development_summary": {
+                "repeat_count": int(cfg["repeat_count"]),
+                "per_seed_final_audit_fnr_disparity": disparity_summary,
+                "per_seed_selection_audit_fnr_disparity": selection_summary,
+                "per_seed_final_audit_balanced_accuracy": _summary_stats(overall_bal_vals),
+                "pass_rate_at_target": round(pass_rate, 4),
+            },
+            "selection_audit_result": {
+                "fnr_disparity": selection_summary["mean"],
+                "summary": selection_summary,
+            },
+            "final_audit_design": {
+                "sample_design_label": "seed_aggregated_untouched_balanced_case_control_final_audit",
+                "positive": int(cfg["final_audit_pos"]),
+                "negative": int(cfg["final_audit_neg"]),
+                "seed_count": seed_count,
+                "seed_step": seed_step,
+                "disjoint_from_threshold_fitting_within_seed": True,
+                "disjoint_from_protocol_selection_within_seed": True,
+            },
+            "selection_audit_design": {
+                "sample_design_label": "seed_aggregated_balanced_case_control_selection_audit",
+                "positive": int(cfg["selection_audit_pos"]),
+                "negative": int(cfg["selection_audit_neg"]),
+                "seed_count": seed_count,
+                "reporting_role": "sensitivity_analysis_only_not_final_claim",
+            },
+            "optimisation_target": {
+                "fairness_metric": "fnr_disparity",
+                "target_max_disparity": 0.15,
+                "secondary_objective": "maximise_balanced_accuracy_then_minimise_max_fpr",
+                "baseline_threshold": round(float(observed_threshold), 6),
+                "fairness_claim_rule": "upper_95_final_audit_disparity_le_target",
+            },
+            "threshold_fit_sample": {
+                "sample_design_label": "repeated_disjoint_balanced_case_control_development_splits",
+                "note": "For each random seed, subgroup thresholds are fitted only on repeated development calibration splits, optionally checked on a separate selection audit, then frozen before scoring the seed-specific final audit split.",
+            },
+            "seed_aggregation": {
+                "seed_count": seed_count,
+                "base_seed": base_seed,
+                "seed_step": seed_step,
+                "seed_values": [int(seed_value) for seed_value in seed_values],
+                "final_audit_fnr_disparity": disparity_summary,
+                "selection_audit_fnr_disparity": selection_summary,
+                "final_audit_balanced_accuracy": _summary_stats(overall_bal_vals),
+                "pass_rate_at_target": round(pass_rate, 4),
+            },
+            "reference_seed_result": seed_runs[0],
+            "model_variant": "observed_only_bn",
+        }
+        return aggregate
 
     full_threshold = bn.get_validation_threshold("full_bn")
     observed_threshold = bn.get_validation_threshold("observed_only_bn")
@@ -972,7 +1098,8 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
         },
         "model_variant": "observed_only_bn",
     }
-    observed_eo_mode = _evaluate_nested_observed_only_equalized_fnr()
+    observed_eo_single_seed_nested_mode = _evaluate_nested_observed_only_equalized_fnr()
+    observed_eo_mode = _evaluate_seed_aggregated_observed_only_equalized_fnr()
     observed_eo_repeated_dev_mode = _evaluate_repeated_observed_only_equalized_fnr_development()
     observed_eo_repeated_dev_mode = {
         **{k: v for k, v in observed_eo_repeated_dev_mode.items() if k != "partition_payload"},
@@ -1027,6 +1154,7 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
         "leakage_sim": leakage_mode,
         "observed_only": observed_mode,
         "observed_only_equalized_fnr": observed_eo_mode,
+        "observed_only_equalized_fnr_single_seed_nested": observed_eo_single_seed_nested_mode,
         "observed_only_equalized_fnr_repeated_dev": observed_eo_repeated_dev_mode,
         "observed_only_equalized_fnr_single_split": observed_eo_single_split_mode,
         "marginalise": marginalise_mode,
@@ -1036,6 +1164,7 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
     all_modes["leakage_sim"]["valid_for_reporting"] = False
     all_modes["observed_only"]["valid_for_reporting"] = True
     all_modes["observed_only_equalized_fnr"]["valid_for_reporting"] = True
+    all_modes["observed_only_equalized_fnr_single_seed_nested"]["valid_for_reporting"] = False
     all_modes["observed_only_equalized_fnr_repeated_dev"]["valid_for_reporting"] = False
     all_modes["observed_only_equalized_fnr_single_split"]["valid_for_reporting"] = False
     all_modes["marginalise"]["valid_for_reporting"] = True
