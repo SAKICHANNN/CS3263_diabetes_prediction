@@ -22,8 +22,10 @@ FAIRNESS_GROUP_SPECS = (
     ("Senior_Mixed", "Senior", None, 44),
 )
 NESTED_OBSERVED_ONLY_FAIRNESS_CONFIG = {
-    "final_audit_pos": 100,
-    "final_audit_neg": 100,
+    "selection_audit_pos": 100,
+    "selection_audit_neg": 100,
+    "final_audit_pos": 75,
+    "final_audit_neg": 75,
     "repeat_count": 4,
     "n_pos_fit": 50,
     "n_neg_fit": 50,
@@ -531,6 +533,8 @@ def _partition_scored_group_for_repeats(score_frame, n_pos_fit, n_neg_fit, n_pos
 
 def _partition_scored_group_for_nested_audit(
     score_frame,
+    selection_audit_pos,
+    selection_audit_neg,
     final_audit_pos,
     final_audit_neg,
     n_pos_fit,
@@ -542,17 +546,29 @@ def _partition_scored_group_for_nested_audit(
 ):
     pos_pool = score_frame[score_frame["label"] == 1].sample(frac=1.0, random_state=seed).reset_index(drop=True)
     neg_pool = score_frame[score_frame["label"] == 0].sample(frac=1.0, random_state=seed + 1000).reset_index(drop=True)
-    needed_pos = int(final_audit_pos) + int(repeat_count) * int(n_pos_fit + n_pos_report)
-    needed_neg = int(final_audit_neg) + int(repeat_count) * int(n_neg_fit + n_neg_report)
+    needed_pos = int(selection_audit_pos) + int(final_audit_pos) + int(repeat_count) * int(n_pos_fit + n_pos_report)
+    needed_neg = int(selection_audit_neg) + int(final_audit_neg) + int(repeat_count) * int(n_neg_fit + n_neg_report)
     if len(pos_pool) < needed_pos or len(neg_pool) < needed_neg:
         raise ValueError("Insufficient subgroup data for nested fairness audit partitions.")
 
-    audit_df = pd.concat([pos_pool.iloc[: int(final_audit_pos)], neg_pool.iloc[: int(final_audit_neg)]])
-    audit_scores = [(float(row.score), int(row.label)) for _, row in audit_df.iterrows()]
+    selection_audit_df = pd.concat([pos_pool.iloc[: int(selection_audit_pos)], neg_pool.iloc[: int(selection_audit_neg)]])
+    selection_audit_scores = [(float(row.score), int(row.label)) for _, row in selection_audit_df.iterrows()]
+
+    final_pos_start = int(selection_audit_pos)
+    final_neg_start = int(selection_audit_neg)
+    final_audit_df = pd.concat(
+        [
+            pos_pool.iloc[final_pos_start : final_pos_start + int(final_audit_pos)],
+            neg_pool.iloc[final_neg_start : final_neg_start + int(final_audit_neg)],
+        ]
+    )
+    final_audit_scores = [(float(row.score), int(row.label)) for _, row in final_audit_df.iterrows()]
 
     repeat_partitions = []
-    pos_dev_pool = pos_pool.iloc[int(final_audit_pos) : needed_pos].reset_index(drop=True)
-    neg_dev_pool = neg_pool.iloc[int(final_audit_neg) : needed_neg].reset_index(drop=True)
+    pos_dev_start = int(selection_audit_pos + final_audit_pos)
+    neg_dev_start = int(selection_audit_neg + final_audit_neg)
+    pos_dev_pool = pos_pool.iloc[pos_dev_start:needed_pos].reset_index(drop=True)
+    neg_dev_pool = neg_pool.iloc[neg_dev_start:needed_neg].reset_index(drop=True)
     pos_block = int(n_pos_fit + n_pos_report)
     neg_block = int(n_neg_fit + n_neg_report)
     for repeat_idx in range(int(repeat_count)):
@@ -577,7 +593,11 @@ def _partition_scored_group_for_nested_audit(
             }
         )
 
-    return {"final_audit": audit_scores, "development_repeats": repeat_partitions}
+    return {
+        "selection_audit": selection_audit_scores,
+        "final_audit": final_audit_scores,
+        "development_repeats": repeat_partitions,
+    }
 
 
 def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=30, mi_seed=4242):
@@ -773,6 +793,8 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
         for idx, group_name in enumerate(subgroup_score_pools):
             partitions[group_name] = _partition_scored_group_for_nested_audit(
                 subgroup_score_pools[group_name],
+                selection_audit_pos=int(cfg["selection_audit_pos"]),
+                selection_audit_neg=int(cfg["selection_audit_neg"]),
                 final_audit_pos=int(cfg["final_audit_pos"]),
                 final_audit_neg=int(cfg["final_audit_neg"]),
                 n_pos_fit=int(cfg["n_pos_fit"]),
@@ -853,6 +875,8 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
                 "total_development_report_rows_per_group": int(repeat_count * (int(cfg["n_pos_report"]) + int(cfg["n_neg_report"]))),
             },
             "final_audit_design": {
+                "selection_positive": int(cfg["selection_audit_pos"]),
+                "selection_negative": int(cfg["selection_audit_neg"]),
                 "positive": int(cfg["final_audit_pos"]),
                 "negative": int(cfg["final_audit_neg"]),
             },
@@ -864,17 +888,21 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
         cfg = NESTED_OBSERVED_ONLY_FAIRNESS_CONFIG
         development = _evaluate_repeated_observed_only_equalized_fnr_development()
         frozen_thresholds = development["thresholds"]
+        selection_audit_scores = {
+            group_name: development["partition_payload"][group_name]["selection_audit"] for group_name in subgroup_score_pools
+        }
         final_audit_scores = {
             group_name: development["partition_payload"][group_name]["final_audit"] for group_name in subgroup_score_pools
         }
+        selection_eval = _evaluate_scored_groups(selection_audit_scores, frozen_thresholds)
         final_eval = _evaluate_scored_groups(final_audit_scores, frozen_thresholds)
         return {
             **final_eval,
             "overall_metadata": _balanced_sample_metadata(
-                "repeated_disjoint_balanced_case_control_development_splits",
+                "repeated_disjoint_balanced_case_control_development_splits_plus_selection_audit",
                 sample_design_label="untouched_balanced_case_control_final_audit",
                 report_split="untouched_balanced_case_control_final_audit_split",
-                note="Fairness subgroup metrics are reported on a final balanced case-control audit split that is never used for subgroup-threshold fitting. Thresholds are frozen from repeated disjoint development splits; overall accuracy fields remain non-prevalence-representative.",
+                note="Fairness subgroup metrics are reported on a final balanced case-control audit split that is never used for threshold fitting or protocol selection. Thresholds are frozen from repeated disjoint development splits; overall accuracy fields remain non-prevalence-representative.",
             ),
             "threshold_strategy": "frozen_group_specific_thresholds_from_repeated_dev_search",
             "threshold_policy_type": "frozen_group_specific_thresholds",
@@ -887,12 +915,21 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
                 "overall": development["overall"],
                 "groups": development["groups"],
             },
+            "selection_audit_result": selection_eval,
             "development_design": development["repeat_design"],
+            "selection_audit_design": {
+                "sample_design_label": "balanced_case_control_selection_audit",
+                "positive": int(cfg["selection_audit_pos"]),
+                "negative": int(cfg["selection_audit_neg"]),
+                "disjoint_from_threshold_fitting": True,
+                "reporting_role": "protocol_selection_only_not_final_claim",
+            },
             "final_audit_design": {
                 "sample_design_label": "untouched_balanced_case_control_final_audit",
                 "positive": int(cfg["final_audit_pos"]),
                 "negative": int(cfg["final_audit_neg"]),
                 "disjoint_from_threshold_fitting": True,
+                "disjoint_from_protocol_selection": True,
             },
             "optimisation_target": {
                 "fairness_metric": "fnr_disparity",
@@ -902,7 +939,7 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
             },
             "threshold_fit_sample": {
                 "sample_design_label": "repeated_disjoint_balanced_case_control_development_splits",
-                "note": "Subgroup thresholds are fitted only on repeated development calibration splits and frozen before scoring the untouched final audit split.",
+                "note": "Subgroup thresholds are fitted only on repeated development calibration splits, can be sanity-checked on a separate selection audit, and are frozen before scoring the untouched final audit split.",
             },
             "model_variant": "observed_only_bn",
         }

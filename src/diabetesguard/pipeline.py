@@ -177,6 +177,8 @@ def run_full_pipeline(verbose=True, fairness_mode="observed_only_equalized_fnr",
                 f"q97.5 disparity={repeat_disp['q975']:.1%}  "
                 f"mean bal acc={repeat_bal['mean']:.1%}"
             )
+        if "selection_audit_result" in fairness:
+            print(f"  Selection audit disparity: {fairness['selection_audit_result']['fnr_disparity']:.1%}")
         if "mi_summary" in fairness:
             dsum = fairness["mi_summary"]["fnr_disparity"]
             print(f"  MI disparity interval (2.5%-97.5%): {dsum['q025']:.1%} - {dsum['q975']:.1%}")
@@ -272,7 +274,7 @@ def run_full_pipeline(verbose=True, fairness_mode="observed_only_equalized_fnr",
                 "thresholds": fairness.get("thresholds"),
                 "scope": "BRFSS_fairness_evaluation",
                 "note": (
-                    "Fairness-policy thresholds are frozen from repeated disjoint BRFSS development splits and evaluated once on an untouched balanced final audit split, separately from external validation metrics."
+                    "Fairness-policy thresholds are learned on repeated disjoint BRFSS development splits, can be checked on a separate selection audit, and are reported once on an untouched balanced final audit split, separately from external validation metrics."
                     if fairness.get("threshold_policy_type") == "frozen_group_specific_thresholds"
                     else (
                         "Fairness-policy thresholds are re-fit on repeated disjoint BRFSS subgroup calibration splits and reported on disjoint balanced holdout splits, separately from external validation metrics."
