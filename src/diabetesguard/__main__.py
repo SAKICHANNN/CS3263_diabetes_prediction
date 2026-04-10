@@ -43,6 +43,11 @@ def main():
         help="Base random seed for multiple-imputation draws.",
     )
     parser.add_argument(
+        "--include-sensitivity-modes",
+        action="store_true",
+        help="Include sensitivity-only fairness modes in the exported mode_comparison output.",
+    )
+    parser.add_argument(
         "--glucose-temperature",
         type=float,
         default=None,
@@ -73,6 +78,7 @@ def main():
         mi_draws=args.mi_draws,
         mi_seed=args.mi_seed,
         risk_model=args.risk_model,
+        include_sensitivity_modes=args.include_sensitivity_modes,
     )
     write_results(export, RESULTS_PATH)
     print("\n\n[OK] results.json saved.")

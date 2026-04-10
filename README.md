@@ -18,6 +18,7 @@
   - Project documentation and report assets.
   - `justification.md`: hardcoded value justification.
   - `refactor_log_2026-04-08.md`: refactor record and parity verification.
+  - `system_evolution_log_2026-04-10.md`: consolidated end-to-end change history from the original leakage-era fairness setup to the current reportable pipeline.
   - `report_language_pack_soft_primary.md`: ready-to-paste report wording for soft-primary framing.
   - `results_comparison_evidence.md`: concise evidence summary for output-diff based reporting.
   - `imputer_calibration_evidence.md`: probability-quality evidence summary for imputer calibration.
@@ -57,14 +58,21 @@ Run with multiple-imputation fairness mode:
 Run with group-threshold equalized-FNR fairness mode:
 
 ```powershell
-.\.venv\Scripts\python.exe -m src.diabetesguard --fairness-mode conditional_soft_impute_equalized_fnr
+.\.venv\Scripts\python.exe -m src.diabetesguard --fairness-mode observed_only_equalized_fnr
 ```
 
-The CLI default fairness mode on this experimental branch is `conditional_soft_impute_equalized_fnr`.
-This mode keeps the same non-leaky soft-imputation risk scores, fits subgroup-specific decision
-thresholds on a calibration split with the objective of reducing `FNR disparity`, and then reports
-fairness on a disjoint balanced holdout split. This makes the fairness result more honest than
-same-sample threshold tuning, but the final holdout result may still fail the project target.
+Include sensitivity-only fairness modes in the exported comparison block:
+
+```powershell
+.\.venv\Scripts\python.exe -m src.diabetesguard --include-sensitivity-modes
+```
+
+The CLI default fairness mode on this experimental branch is `observed_only_equalized_fnr`.
+This mode evaluates fairness on the observed-feature risk path, fits subgroup-specific post-processing
+thresholds on repeated disjoint BRFSS development splits, uses a separate selection audit to choose a
+fixed deployable threshold policy, and reports the claim on untouched final-audit splits with explicit
+uncertainty metadata. The imputation-based fairness modes remain available for sensitivity analysis,
+but they are not the primary reportable path.
 
 Train BRFSS non-leaky imputers only:
 

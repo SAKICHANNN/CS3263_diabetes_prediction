@@ -17,6 +17,8 @@ from .paths import BRFSS_PATH, IMPUTER_METRICS_PATH, MUSTAFA_PATH
 
 
 DEFAULT_THRESHOLD_BASELINE = 0.40
+FAIRNESS_MAX_FNR_DISPARITY = 0.15
+FAIRNESS_MAX_FPR_DISPARITY = 0.15
 FAIRNESS_GROUP_SPECS = (
     ("Young_Female", "Young", 0, 42),
     ("Middle_Male", "Middle", 1, 43),
@@ -325,11 +327,23 @@ def evaluate_bn(bn, cases):
     per_case = []
     variants_used = []
     thresholds_used = []
+    abstentions = []
     for case in cases:
         name, glucose, bmi, age, bp, family_hx, true_label = case
         evidence = bn.discretise(glucose=glucose, bmi=bmi, age=age, bp_diastolic=bp, family_hx=family_hx)
         result = bn.infer(evidence, compute_drivers=False)
         model_variant = result["model_variant"]
+        if result.get("status") == "insufficient_evidence" or result["p_yes"] is None:
+            abstentions.append(
+                {
+                    "name": name,
+                    "true": int(true_label),
+                    "model_variant": model_variant,
+                    "route_reason": result.get("route_reason"),
+                    "status": result.get("status", "insufficient_evidence"),
+                }
+            )
+            continue
         threshold = bn.get_validation_threshold(model_variant)
         prob = float(result["p_yes"])
         pred = 1 if prob >= threshold else 0
@@ -349,6 +363,9 @@ def evaluate_bn(bn, cases):
             }
         )
 
+    if not y_true:
+        raise ValueError("No scoreable cases were available for evaluation after abstentions.")
+
     metrics = _compute_basic_metrics(y_true, y_prob, y_pred)
     variant_counts = Counter(variants_used)
     unique_thresholds = sorted({round(float(threshold), 6) for threshold in thresholds_used})
@@ -356,6 +373,8 @@ def evaluate_bn(bn, cases):
     metrics.update(
         {
             "per_case": per_case,
+            "abstentions": abstentions,
+            "abstention_count": int(len(abstentions)),
             "model_variant": variants_used[0] if len(variant_counts) == 1 else "mixed_auto",
             "model_variant_counts": dict(variant_counts),
             "validation_selected_thresholds": {variant: round(float(bn.get_validation_threshold(variant)), 6) for variant in sorted(variant_counts.keys())},
@@ -496,11 +515,15 @@ def _evaluate_scored_groups(scored_groups, thresholds):
 
     max_fnr = max(v["fnr"] for v in mode_results.values())
     min_fnr = min(v["fnr"] for v in mode_results.values())
+    max_fpr = max(v["fpr"] for v in mode_results.values())
+    min_fpr = min(v["fpr"] for v in mode_results.values())
     disparity = round(max_fnr - min_fnr, 4)
+    fpr_disparity = round(max_fpr - min_fpr, 4)
     return {
         "groups": mode_results,
         "fnr_disparity": disparity,
-        "fair": disparity <= 0.15,
+        "fpr_disparity": fpr_disparity,
+        "fair": disparity <= FAIRNESS_MAX_FNR_DISPARITY and fpr_disparity <= FAIRNESS_MAX_FPR_DISPARITY,
         "source": "BRFSS_2015",
         "overall": _overall_metrics_from_confusion(total_tp, total_tn, total_fp, total_fn),
     }
@@ -561,7 +584,12 @@ def _group_operating_points(rows, baseline_threshold=DEFAULT_THRESHOLD_BASELINE)
     return sorted(best_by_fnr.values(), key=lambda item: (float(item["fnr"]), float(item["fpr"]), float(item["threshold_shift"])))
 
 
-def _optimise_equalized_fnr_thresholds(scored_groups, target_disparity=0.15, baseline_threshold=DEFAULT_THRESHOLD_BASELINE):
+def _optimise_equalized_fnr_thresholds(
+    scored_groups,
+    target_disparity=FAIRNESS_MAX_FNR_DISPARITY,
+    target_fpr_disparity=FAIRNESS_MAX_FPR_DISPARITY,
+    baseline_threshold=DEFAULT_THRESHOLD_BASELINE,
+):
     group_names = list(scored_groups.keys())
     candidate_map = {group_name: _group_operating_points(rows, baseline_threshold=baseline_threshold) for group_name, rows in scored_groups.items()}
     best = None
@@ -570,14 +598,15 @@ def _optimise_equalized_fnr_thresholds(scored_groups, target_disparity=0.15, bas
 
     def _objective(eval_result, thresholds, fnr_values):
         disparity = float(eval_result["fnr_disparity"])
+        fpr_disparity = float(eval_result["fpr_disparity"])
         overall = eval_result["overall"]
         max_fpr = max(group["fpr"] for group in eval_result["groups"].values())
         threshold_shift = sum(abs(float(thresholds[group_name]) - baseline_threshold) for group_name in group_names)
         fnr_spread = sum(abs(float(fnr) - float(np.mean(fnr_values))) for fnr in fnr_values)
-        meets_target = disparity <= target_disparity
+        meets_target = disparity <= target_disparity and fpr_disparity <= target_fpr_disparity
         if meets_target:
-            return (0, -float(overall["balanced_accuracy"]), max_fpr, disparity, fnr_spread, threshold_shift)
-        return (1, disparity, -float(overall["balanced_accuracy"]), max_fpr, fnr_spread, threshold_shift)
+            return (0, -float(overall["balanced_accuracy"]), fpr_disparity, max_fpr, disparity, fnr_spread, threshold_shift)
+        return (1, disparity, fpr_disparity, -float(overall["balanced_accuracy"]), max_fpr, fnr_spread, threshold_shift)
 
     for point_tuple in product(*[candidate_map[group_name] for group_name in group_names]):
         thresholds = {group_name: float(point_tuple[idx]["threshold"]) for idx, group_name in enumerate(group_names)}
@@ -590,7 +619,9 @@ def _optimise_equalized_fnr_thresholds(scored_groups, target_disparity=0.15, bas
         eval_result = {
             "groups": mode_results,
             "fnr_disparity": round(float(max(fnr_values) - min(fnr_values)), 4),
-            "fair": round(float(max(fnr_values) - min(fnr_values)), 4) <= 0.15,
+            "fpr_disparity": round(float(max(point["fpr"] for point in point_tuple) - min(point["fpr"] for point in point_tuple)), 4),
+            "fair": round(float(max(fnr_values) - min(fnr_values)), 4) <= target_disparity
+            and round(float(max(point["fpr"] for point in point_tuple) - min(point["fpr"] for point in point_tuple)), 4) <= target_fpr_disparity,
             "source": "BRFSS_2015",
             "overall": _overall_metrics_from_confusion(total_tp, total_tn, total_fp, total_fn),
         }
@@ -721,7 +752,7 @@ def _partition_scored_group_for_nested_audit(
     }
 
 
-def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=30, mi_seed=4242):
+def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=30, mi_seed=4242, include_sensitivity_modes=False):
     valid_modes = {
         "observed_only",
         "observed_only_equalized_fnr",
@@ -754,14 +785,18 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
             total_fn += stats["fn"]
         max_fnr = max(v["fnr"] for v in results.values())
         min_fnr = min(v["fnr"] for v in results.values())
+        max_fpr = max(v["fpr"] for v in results.values())
+        min_fpr = min(v["fpr"] for v in results.values())
         disparity = round(max_fnr - min_fnr, 4)
+        fpr_disparity = round(max_fpr - min_fpr, 4)
         sensitivity = total_tp / max(total_tp + total_fn, 1)
         specificity = total_tn / max(total_tn + total_fp, 1)
         accuracy = (total_tp + total_tn) / max(total_tp + total_tn + total_fp + total_fn, 1)
         base = {
             "groups": results,
             "fnr_disparity": disparity,
-            "fair": disparity <= 0.15,
+            "fpr_disparity": fpr_disparity,
+            "fair": disparity <= FAIRNESS_MAX_FNR_DISPARITY and fpr_disparity <= FAIRNESS_MAX_FPR_DISPARITY,
             "source": "fallback_synthetic",
             "overall": {
                 "accuracy": round(float(accuracy), 4),
@@ -777,9 +812,13 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
     brfss = brfss[brfss.Diabetes_012 != 1].copy()
     brfss["label"] = (brfss.Diabetes_012 == 2).astype(int)
     brfss["age_group"] = pd.cut(brfss.Age, bins=[0, 4, 9, 13], labels=["Young", "Middle", "Senior"])
-    glucose_imputer, fhx_model, fhx_prior = ensure_imputers_ready()
-    imputer_guardrails = _load_imputer_guardrails()
-    fhx_estimator = fhx_model if fhx_model is not None else fhx_prior
+    needs_imputers = primary_mode in {"conditional_soft_impute", "conditional_multiple_impute"} or bool(include_sensitivity_modes)
+    glucose_imputer = fhx_model = fhx_prior = fhx_estimator = None
+    imputer_guardrails = {}
+    if needs_imputers:
+        glucose_imputer, fhx_model, fhx_prior = ensure_imputers_ready()
+        imputer_guardrails = _load_imputer_guardrails()
+        fhx_estimator = fhx_model if fhx_model is not None else fhx_prior
     imputer_covariates = {
         "glucose": ["BMI", "Age", "HighBP"],
         "family_hx_proxy": ["BMI", "Age", "HighBP"],
@@ -882,12 +921,15 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
             group_intervals[group] = {"fnr": _summary_stats(fnr_vals), "fpr": _summary_stats(fpr_vals)}
 
         disparity_vals = [d["fnr_disparity"] for d in draw_mode_results]
+        fpr_disparity_vals = [d["fpr_disparity"] for d in draw_mode_results]
         disparity_summary = _summary_stats(disparity_vals)
+        fpr_disparity_summary = _summary_stats(fpr_disparity_vals)
         pooled = _attach_sample_metadata(
             {
                 "groups": pooled_groups,
                 "fnr_disparity": disparity_summary["mean"],
-                "fair": disparity_summary["mean"] <= 0.15,
+                "fpr_disparity": fpr_disparity_summary["mean"],
+                "fair": disparity_summary["mean"] <= FAIRNESS_MAX_FNR_DISPARITY and fpr_disparity_summary["mean"] <= FAIRNESS_MAX_FPR_DISPARITY,
                 "source": "BRFSS_2015",
                 "overall": {
                     "accuracy": round(float(np.mean([d["overall"]["accuracy"] for d in draw_mode_results])), 4),
@@ -902,8 +944,8 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
                     "imputer_covariates": imputer_covariates,
                     "fhx_estimator": "logistic_proxy_model" if fhx_model is not None else "fallback_prior",
                 },
-                "mi_summary": {"fnr_disparity": disparity_summary, "groups": group_intervals},
-                "mi_intervals": {"fnr_disparity": disparity_summary, "groups": group_intervals},
+                "mi_summary": {"fnr_disparity": disparity_summary, "fpr_disparity": fpr_disparity_summary, "groups": group_intervals},
+                "mi_intervals": {"fnr_disparity": disparity_summary, "fpr_disparity": fpr_disparity_summary, "groups": group_intervals},
                 "mi_draws_meta": {"draw_count": int(len(draw_mode_results)), "draw_seeds": [int(seed) for seed in draw_seeds]},
             },
             calibration_mode="not_applicable_multiple_imputation",
@@ -932,6 +974,7 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
 
         pooled_counts = {group_name: {"tp": 0, "tn": 0, "fp": 0, "fn": 0, "n": 0} for group_name in subgroup_score_pools}
         repeat_disparities = []
+        repeat_fpr_disparities = []
         repeat_balanced_accuracy = []
         repeat_thresholds = []
         for repeat_idx in range(repeat_count):
@@ -942,6 +985,7 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
             thresholds, _ = _optimise_equalized_fnr_thresholds(calibration_scores, target_disparity=0.15, baseline_threshold=observed_threshold)
             repeat_eval = _evaluate_scored_groups(report_scores, thresholds)
             repeat_disparities.append(float(repeat_eval["fnr_disparity"]))
+            repeat_fpr_disparities.append(float(repeat_eval["fpr_disparity"]))
             repeat_balanced_accuracy.append(float(repeat_eval["overall"]["balanced_accuracy"]))
             repeat_thresholds.append({group_name: round(float(thresholds[group_name]), 6) for group_name in subgroup_score_pools})
             for group_name, stats in repeat_eval["groups"].items():
@@ -973,15 +1017,18 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
             total_fn += fn
 
         pooled_disparity = round(float(max(group["fnr"] for group in pooled_groups.values()) - min(group["fnr"] for group in pooled_groups.values())), 4)
+        pooled_fpr_disparity = round(float(max(group["fpr"] for group in pooled_groups.values()) - min(group["fpr"] for group in pooled_groups.values())), 4)
         return {
             "groups": pooled_groups,
             "fnr_disparity": pooled_disparity,
-            "fair": pooled_disparity <= 0.15,
+            "fpr_disparity": pooled_fpr_disparity,
+            "fair": pooled_disparity <= FAIRNESS_MAX_FNR_DISPARITY and pooled_fpr_disparity <= FAIRNESS_MAX_FPR_DISPARITY,
             "source": "BRFSS_2015",
             "overall": _overall_metrics_from_confusion(total_tp, total_tn, total_fp, total_fn),
             "repeat_summary": {
                 "repeat_count": repeat_count,
                 "per_repeat_fnr_disparity": _summary_stats(repeat_disparities),
+                "per_repeat_fpr_disparity": _summary_stats(repeat_fpr_disparities),
                 "per_repeat_balanced_accuracy": _summary_stats(repeat_balanced_accuracy),
             },
             "threshold_summary": {
@@ -1059,9 +1106,10 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
                 "disjoint_from_protocol_selection": True,
             },
             "optimisation_target": {
-                "fairness_metric": "fnr_disparity",
-                "target_max_disparity": 0.15,
-                "secondary_objective": "maximise_balanced_accuracy_then_minimise_max_fpr",
+                "fairness_metric": "fnr_disparity_with_fpr_guardrail",
+                "target_max_disparity": FAIRNESS_MAX_FNR_DISPARITY,
+                "target_max_fpr_disparity": FAIRNESS_MAX_FPR_DISPARITY,
+                "secondary_objective": "maximise_balanced_accuracy_then_minimise_max_fpr_subject_to_dual_disparity_constraints",
                 "baseline_threshold": round(float(observed_threshold), 6),
             },
             "seed": effective_seed,
@@ -1102,6 +1150,7 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
 
             selection_evals = _evaluate_thresholds_over_seed_payloads(thresholds, "selection_scores")
             selection_disparities = [float(ev["fnr_disparity"]) for ev in selection_evals]
+            selection_fpr_disparities = [float(ev["fpr_disparity"]) for ev in selection_evals]
             selection_bal_acc = [float(ev["overall"]["balanced_accuracy"]) for ev in selection_evals]
             candidate_records.append(
                 {
@@ -1109,6 +1158,7 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
                     "thresholds": thresholds,
                     "selection_summary": {
                         "fnr_disparity": _summary_stats(selection_disparities),
+                        "fpr_disparity": _summary_stats(selection_fpr_disparities),
                         "balanced_accuracy": _summary_stats(selection_bal_acc),
                     },
                 }
@@ -1116,11 +1166,14 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
 
         def _candidate_objective(record):
             disparity_summary = record["selection_summary"]["fnr_disparity"]
+            fpr_summary = record["selection_summary"]["fpr_disparity"]
             bal_summary = record["selection_summary"]["balanced_accuracy"]
             return (
-                disparity_summary["q975"] > 0.15,
+                disparity_summary["q975"] > FAIRNESS_MAX_FNR_DISPARITY or fpr_summary["q975"] > FAIRNESS_MAX_FPR_DISPARITY,
                 float(disparity_summary["q975"]),
+                float(fpr_summary["q975"]),
                 float(disparity_summary["mean"]),
+                float(fpr_summary["mean"]),
                 -float(bal_summary["mean"]),
             )
 
@@ -1132,9 +1185,11 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
         final_score_payloads = [run["audit_payload"]["final_scores"] for run in seed_runs]
 
         disparity_vals = [float(run["fnr_disparity"]) for run in final_seed_evals]
+        fpr_disparity_vals = [float(run["fpr_disparity"]) for run in final_seed_evals]
         overall_bal_vals = [float(run["overall"]["balanced_accuracy"]) for run in final_seed_evals]
         selection_disparities = [float(run["fnr_disparity"]) for run in selection_seed_evals]
-        pass_rate = float(np.mean([disparity <= 0.15 for disparity in disparity_vals]))
+        selection_fpr_disparities = [float(run["fpr_disparity"]) for run in selection_seed_evals]
+        pass_rate = float(np.mean([(disparity <= FAIRNESS_MAX_FNR_DISPARITY and fpr_gap <= FAIRNESS_MAX_FPR_DISPARITY) for disparity, fpr_gap in zip(disparity_vals, fpr_disparity_vals)]))
 
         aggregate_groups = {}
         group_intervals = {}
@@ -1167,10 +1222,14 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
             "balanced_accuracy": round(float(np.mean(overall_bal_vals)), 4),
         }
         disparity_summary = _summary_stats(disparity_vals)
+        fpr_disparity_summary = _summary_stats(fpr_disparity_vals)
         selection_summary = _summary_stats(selection_disparities)
+        selection_fpr_summary = _summary_stats(selection_fpr_disparities)
         bootstrap_inference = {
             "final_audit_mean_fnr_disparity": _bootstrap_mean_ci(disparity_vals, seed=base_seed + 7000),
+            "final_audit_mean_fpr_disparity": _bootstrap_mean_ci(fpr_disparity_vals, seed=base_seed + 7003),
             "selection_audit_mean_fnr_disparity": _bootstrap_mean_ci(selection_disparities, seed=base_seed + 7001),
+            "selection_audit_mean_fpr_disparity": _bootstrap_mean_ci(selection_fpr_disparities, seed=base_seed + 7004),
             "final_audit_mean_balanced_accuracy": _bootstrap_mean_ci(overall_bal_vals, seed=base_seed + 7002),
         }
         permutation_test = _permutation_test_mean_disparity(
@@ -1183,14 +1242,15 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
             "groups": aggregate_groups,
             "group_intervals": group_intervals,
             "fnr_disparity": disparity_summary["mean"],
-            "fair": disparity_summary["q975"] <= 0.15,
+            "fpr_disparity": fpr_disparity_summary["mean"],
+            "fair": disparity_summary["q975"] <= FAIRNESS_MAX_FNR_DISPARITY and fpr_disparity_summary["q975"] <= FAIRNESS_MAX_FPR_DISPARITY,
             "source": "BRFSS_2015",
             "overall": overall,
             "overall_metadata": _balanced_sample_metadata(
                 "repeated_disjoint_balanced_case_control_development_splits_plus_selection_audit",
                 sample_design_label="seed_aggregated_untouched_balanced_case_control_final_audit",
                 report_split="multiple_random_seed_final_audit_splits",
-                note="Fairness subgroup metrics summarize multiple final-audit runs over disjoint-within-seed balanced case-control splits. Thresholds are frozen from repeated development splits for each seed, and uncertainty across seed-defined final audits is reported explicitly.",
+                note="Fairness subgroup metrics summarize multiple final-audit runs over disjoint-within-seed balanced case-control splits. Thresholds are frozen from repeated development splits for each seed, uncertainty across seed-defined final audits is reported explicitly, and any deployment to shifted cohorts should be recalibrated rather than assuming subgroup thresholds transfer unchanged.",
             ),
             "threshold_strategy": "selection_audit_chosen_seed_aggregated_frozen_group_specific_thresholds",
             "threshold_policy_type": "seed_aggregated_frozen_group_specific_thresholds",
@@ -1201,22 +1261,27 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
             "development_summary": {
                 "repeat_count": int(cfg["repeat_count"]),
                 "per_seed_final_audit_fnr_disparity": disparity_summary,
+                "per_seed_final_audit_fpr_disparity": fpr_disparity_summary,
                 "per_seed_selection_audit_fnr_disparity": selection_summary,
+                "per_seed_selection_audit_fpr_disparity": selection_fpr_summary,
                 "per_seed_final_audit_balanced_accuracy": _summary_stats(overall_bal_vals),
                 "pass_rate_at_target": round(pass_rate, 4),
             },
             "selection_audit_result": {
                 "fnr_disparity": selection_summary["mean"],
+                "fpr_disparity": selection_fpr_summary["mean"],
                 "summary": selection_summary,
             },
             "threshold_selection": {
-                "selection_rule": "minimise_selection_q975_disparity_then_mean_then_maximise_balanced_accuracy",
+                "selection_rule": "minimise_selection_q975_fnr_disparity_then_q975_fpr_disparity_then_mean_disparities_then_maximise_balanced_accuracy",
                 "selected_candidate": selected_candidate["label"],
+                "threshold_transfer_note": "These subgroup thresholds are justified only for the audited BRFSS-derived subgroup distribution. External deployment under material distribution shift should trigger recalibration or threshold re-selection.",
                 "candidate_family": [
                     {
                         "label": record["label"],
                         "thresholds": {group_name: round(float(threshold), 6) for group_name, threshold in record["thresholds"].items()},
                         "selection_fnr_disparity": record["selection_summary"]["fnr_disparity"],
+                        "selection_fpr_disparity": record["selection_summary"]["fpr_disparity"],
                         "selection_balanced_accuracy": record["selection_summary"]["balanced_accuracy"],
                     }
                     for record in candidate_records
@@ -1243,11 +1308,12 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
                 "reporting_role": "sensitivity_analysis_only_not_final_claim",
             },
             "optimisation_target": {
-                "fairness_metric": "fnr_disparity",
-                "target_max_disparity": 0.15,
-                "secondary_objective": "maximise_balanced_accuracy_then_minimise_max_fpr",
+                "fairness_metric": "fnr_disparity_with_fpr_guardrail",
+                "target_max_disparity": FAIRNESS_MAX_FNR_DISPARITY,
+                "target_max_fpr_disparity": FAIRNESS_MAX_FPR_DISPARITY,
+                "secondary_objective": "maximise_balanced_accuracy_then_minimise_max_fpr_subject_to_dual_disparity_constraints",
                 "baseline_threshold": round(float(observed_threshold), 6),
-                "fairness_claim_rule": "upper_95_final_audit_disparity_le_target",
+                "fairness_claim_rule": "upper_95_final_audit_fnr_and_fpr_disparities_le_targets",
             },
             "threshold_fit_sample": {
                 "sample_design_label": "repeated_disjoint_balanced_case_control_development_splits",
@@ -1259,7 +1325,9 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
                 "seed_step": seed_step,
                 "seed_values": [int(seed_value) for seed_value in seed_values],
                 "final_audit_fnr_disparity": disparity_summary,
+                "final_audit_fpr_disparity": fpr_disparity_summary,
                 "selection_audit_fnr_disparity": selection_summary,
+                "selection_audit_fpr_disparity": selection_fpr_summary,
                 "final_audit_balanced_accuracy": _summary_stats(overall_bal_vals),
                 "pass_rate_at_target": round(pass_rate, 4),
             },
@@ -1285,9 +1353,10 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
         "threshold_strategy": "group_specific_equalized_fnr_search",
         "thresholds": {group_name: round(float(threshold), 6) for group_name, threshold in eo_thresholds.items()},
         "optimisation_target": {
-            "fairness_metric": "fnr_disparity",
-            "target_max_disparity": 0.15,
-            "secondary_objective": "maximise_balanced_accuracy_then_minimise_max_fpr",
+            "fairness_metric": "fnr_disparity_with_fpr_guardrail",
+            "target_max_disparity": FAIRNESS_MAX_FNR_DISPARITY,
+            "target_max_fpr_disparity": FAIRNESS_MAX_FPR_DISPARITY,
+            "secondary_objective": "maximise_balanced_accuracy_then_minimise_max_fpr_subject_to_dual_disparity_constraints",
             "baseline_threshold": round(float(observed_threshold), 6),
         },
         "threshold_fit_sample": {
@@ -1314,9 +1383,10 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
             "note": "Each repeat fits subgroup thresholds on a balanced calibration split and evaluates them on a disjoint balanced development-report split. This summary is for development, not the final audit claim.",
         },
         "optimisation_target": {
-            "fairness_metric": "fnr_disparity",
-            "target_max_disparity": 0.15,
-            "secondary_objective": "maximise_balanced_accuracy_then_minimise_max_fpr",
+            "fairness_metric": "fnr_disparity_with_fpr_guardrail",
+            "target_max_disparity": FAIRNESS_MAX_FNR_DISPARITY,
+            "target_max_fpr_disparity": FAIRNESS_MAX_FPR_DISPARITY,
+            "secondary_objective": "maximise_balanced_accuracy_then_minimise_max_fpr_subject_to_dual_disparity_constraints",
             "baseline_threshold": round(float(observed_threshold), 6),
         },
         "model_variant": "observed_only_bn",
@@ -1326,40 +1396,6 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
     marginalise_mode["global_threshold"] = round(float(full_threshold), 6)
     marginalise_mode["model_variant"] = "full_bn"
 
-    soft_mode = _eval_mode("conditional_soft_impute", full_threshold, "pima_validation_selected_global_threshold")
-    soft_mode["global_threshold"] = round(float(full_threshold), 6)
-    soft_mode["model_variant"] = "full_bn"
-    soft_mode["imputer_covariates"] = imputer_covariates
-    soft_mode["proxy_handling"] = {
-        "family_hx_target": "FamilyHxProxy",
-        "family_hx_dependency_model": "P(FamilyHxProxy|GlucoseBucket,BMI bucket,Age bucket,BPHigh)",
-        "proxy_uncertainty_policy": "shrink_to_train_prior_plus_ood_guard",
-    }
-    soft_mode["warnings"] = list(imputer_guardrails.get("warnings", []))
-    soft_mode["cross_domain_shift"] = imputer_guardrails.get("cross_domain_shift", {})
-    soft_mode["reporting_guardrails"] = imputer_guardrails.get("reporting_guardrails", {})
-
-    mi_draws = max(int(mi_draws), 1)
-    mi_draw_results = []
-    mi_draw_seeds = []
-    for draw_idx in range(mi_draws):
-        draw_seed = int(mi_seed) + draw_idx
-        draw_rng = np.random.default_rng(draw_seed)
-        mi_draw_results.append(_eval_mode("conditional_multiple_impute", full_threshold, "not_applicable_multiple_imputation", draw_rng=draw_rng))
-        mi_draw_seeds.append(draw_seed)
-    mi_mode = _pool_mi_draws(mi_draw_results, mi_draw_seeds)
-    mi_mode["global_threshold"] = round(float(full_threshold), 6)
-    mi_mode["model_variant"] = "full_bn"
-    mi_mode["imputer_covariates"] = imputer_covariates
-    mi_mode["proxy_handling"] = {
-        "family_hx_target": "FamilyHxProxy",
-        "family_hx_dependency_model": "P(FamilyHxProxy|GlucoseBucket,BMI bucket,Age bucket,BPHigh)",
-        "proxy_uncertainty_policy": "shrink_to_train_prior_plus_ood_guard",
-    }
-    mi_mode["warnings"] = list(imputer_guardrails.get("warnings", []))
-    mi_mode["cross_domain_shift"] = imputer_guardrails.get("cross_domain_shift", {})
-    mi_mode["reporting_guardrails"] = imputer_guardrails.get("reporting_guardrails", {})
-
     all_modes = {
         "observed_only": observed_mode,
         "observed_only_equalized_fnr": observed_eo_mode,
@@ -1367,17 +1403,52 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
         "observed_only_equalized_fnr_repeated_dev": observed_eo_repeated_dev_mode,
         "observed_only_equalized_fnr_single_split": observed_eo_single_split_mode,
         "marginalise": marginalise_mode,
-        "conditional_soft_impute": soft_mode,
-        "conditional_multiple_impute": mi_mode,
     }
+    if needs_imputers:
+        soft_mode = _eval_mode("conditional_soft_impute", full_threshold, "pima_validation_selected_global_threshold")
+        soft_mode["global_threshold"] = round(float(full_threshold), 6)
+        soft_mode["model_variant"] = "full_bn"
+        soft_mode["imputer_covariates"] = imputer_covariates
+        soft_mode["proxy_handling"] = {
+            "family_hx_target": "FamilyHxProxy",
+            "family_hx_dependency_model": "P(FamilyHxProxy|GlucoseBucket,BMI bucket,Age bucket,BPHigh)",
+            "proxy_uncertainty_policy": "shrink_to_train_prior_plus_ood_guard",
+        }
+        soft_mode["warnings"] = list(imputer_guardrails.get("warnings", []))
+        soft_mode["cross_domain_shift"] = imputer_guardrails.get("cross_domain_shift", {})
+        soft_mode["reporting_guardrails"] = imputer_guardrails.get("reporting_guardrails", {})
+        mi_draws = max(int(mi_draws), 1)
+        mi_draw_results = []
+        mi_draw_seeds = []
+        for draw_idx in range(mi_draws):
+            draw_seed = int(mi_seed) + draw_idx
+            draw_rng = np.random.default_rng(draw_seed)
+            mi_draw_results.append(_eval_mode("conditional_multiple_impute", full_threshold, "not_applicable_multiple_imputation", draw_rng=draw_rng))
+            mi_draw_seeds.append(draw_seed)
+        mi_mode = _pool_mi_draws(mi_draw_results, mi_draw_seeds)
+        mi_mode["global_threshold"] = round(float(full_threshold), 6)
+        mi_mode["model_variant"] = "full_bn"
+        mi_mode["imputer_covariates"] = imputer_covariates
+        mi_mode["proxy_handling"] = {
+            "family_hx_target": "FamilyHxProxy",
+            "family_hx_dependency_model": "P(FamilyHxProxy|GlucoseBucket,BMI bucket,Age bucket,BPHigh)",
+            "proxy_uncertainty_policy": "shrink_to_train_prior_plus_ood_guard",
+        }
+        mi_mode["warnings"] = list(imputer_guardrails.get("warnings", []))
+        mi_mode["cross_domain_shift"] = imputer_guardrails.get("cross_domain_shift", {})
+        mi_mode["reporting_guardrails"] = imputer_guardrails.get("reporting_guardrails", {})
+        all_modes["conditional_soft_impute"] = soft_mode
+        all_modes["conditional_multiple_impute"] = mi_mode
     all_modes["observed_only"]["valid_for_reporting"] = True
     all_modes["observed_only_equalized_fnr"]["valid_for_reporting"] = True
     all_modes["observed_only_equalized_fnr_single_seed_nested"]["valid_for_reporting"] = False
     all_modes["observed_only_equalized_fnr_repeated_dev"]["valid_for_reporting"] = False
     all_modes["observed_only_equalized_fnr_single_split"]["valid_for_reporting"] = False
     all_modes["marginalise"]["valid_for_reporting"] = True
-    all_modes["conditional_soft_impute"]["valid_for_reporting"] = False
-    all_modes["conditional_multiple_impute"]["valid_for_reporting"] = False
+    if "conditional_soft_impute" in all_modes:
+        all_modes["conditional_soft_impute"]["valid_for_reporting"] = False
+    if "conditional_multiple_impute" in all_modes:
+        all_modes["conditional_multiple_impute"]["valid_for_reporting"] = False
 
     primary = all_modes[primary_mode]
     return {**primary, "fairness_mode": primary_mode, "imputer_covariates": imputer_covariates, "mode_comparison": all_modes}

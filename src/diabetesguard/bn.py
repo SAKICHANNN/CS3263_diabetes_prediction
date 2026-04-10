@@ -36,6 +36,9 @@ DATASET_STATS = {
 FULL_PARENT_NODES = ("Glucose", "BMI", "Age", "BP", "FamilyHx")
 OBSERVED_ONLY_NODES = ("BMI", "Age", "BP")
 SUPPORTED_RISK_MODELS = ("full_bn", "observed_only_bn", "auto")
+PRIMARY_DIAGNOSTIC_VARIANT = "full_bn"
+FALLBACK_DIAGNOSTIC_VARIANT = "observed_only_bn"
+INSUFFICIENT_EVIDENCE_VARIANT = "insufficient_evidence"
 
 NODES = {
     "Glucose": FEATURE_BUCKET_LABELS["Glucose"],
@@ -278,6 +281,8 @@ def _load_fitted_risk_models():
         },
         metadata={
             "variant_type": "fitted_discrete_bn",
+            "runtime_role": "primary_complete_evidence_diagnostic_path",
+            "inference_style": "fixed_cpt_bn_inference",
             "feature_set": list(FULL_PARENT_NODES),
             "training_rows": int(len(train_df)),
             "validation_rows": int(len(validation_df)),
@@ -301,6 +306,8 @@ def _load_fitted_risk_models():
         feature_means=feature_means,
         metadata={
             "variant_type": "observed_only_continuous_logistic",
+            "runtime_role": "partial_observation_fallback_path",
+            "inference_style": "continuous_observed_feature_fallback",
             "feature_set": list(OBSERVED_ONLY_NODES),
             "training_rows": int(len(train_df)),
             "validation_rows": int(len(validation_df)),
@@ -352,20 +359,34 @@ class BayesianNetwork:
             }
         return registry
 
-    def _resolve_variant(self, evidence, override=None):
-        if override in {"full_bn", "observed_only_bn"}:
-            return override
-        if self.risk_model in {"full_bn", "observed_only_bn"}:
-            return self.risk_model
+    def get_architecture_profile(self):
+        return {
+            "primary_diagnostic_variant": PRIMARY_DIAGNOSTIC_VARIANT,
+            "fallback_diagnostic_variant": FALLBACK_DIAGNOSTIC_VARIANT,
+            "insufficient_evidence_behavior": {
+                "auto_route": "abstain_and_recommend_additional_measurement",
+                "note": "When evidence is insufficient for either the complete-evidence BN path or the observed-only fallback path, the auto policy abstains instead of silently marginalising through the primary model.",
+            },
+            "auto_routing_policy": {
+                "uses_primary_when": "All complete-evidence BN inputs are observed",
+                "uses_fallback_when": "Glucose or FamilyHx is unavailable but BMI/Age/BP are observed",
+                "fallback_note": "The observed-only path is a robustness fallback for partial-observation settings and fairness auditing, not the primary complete-evidence diagnostic path.",
+            },
+        }
 
-        has_glucose = "Glucose" in evidence
-        has_family_hx = "FamilyHx" in evidence
+    def _resolve_variant(self, evidence, override=None):
+        if override in {PRIMARY_DIAGNOSTIC_VARIANT, FALLBACK_DIAGNOSTIC_VARIANT}:
+            return override, "explicit_model_variant_override"
+        if self.risk_model in {PRIMARY_DIAGNOSTIC_VARIANT, FALLBACK_DIAGNOSTIC_VARIANT}:
+            return self.risk_model, "explicit_risk_model_selection"
+
+        has_complete_evidence = all(node in evidence for node in FULL_PARENT_NODES)
         has_observed_only_features = all(node in evidence for node in OBSERVED_ONLY_NODES)
-        if has_glucose and has_family_hx:
-            return "full_bn"
-        if has_observed_only_features:
-            return "observed_only_bn"
-        return "full_bn"
+        if has_complete_evidence:
+            return PRIMARY_DIAGNOSTIC_VARIANT, "complete_evidence_primary_path"
+        if has_observed_only_features and not any(node in evidence for node in ("Glucose", "FamilyHx")):
+            return FALLBACK_DIAGNOSTIC_VARIANT, "partial_observation_fallback_path"
+        return INSUFFICIENT_EVIDENCE_VARIANT, "insufficient_evidence_requires_additional_measurement"
 
     def _infer_full_bn(self, evidence):
         model = self.fitted_models["full_bn"]
@@ -433,8 +454,20 @@ class BayesianNetwork:
 
     def infer(self, evidence: dict, compute_drivers: bool = True, model_variant=None) -> dict:
         bucket_evidence = {key: value for key, value in evidence.items() if not key.startswith("_")}
-        selected_variant = self._resolve_variant(bucket_evidence, override=model_variant)
-        if selected_variant == "observed_only_bn":
+        selected_variant, route_reason = self._resolve_variant(bucket_evidence, override=model_variant)
+        if selected_variant == INSUFFICIENT_EVIDENCE_VARIANT:
+            return {
+                "p_yes": None,
+                "p_no": None,
+                "top_drivers": [],
+                "confidence": "Insufficient",
+                "model_variant": selected_variant,
+                "is_fallback_variant": False,
+                "route_reason": route_reason,
+                "status": "insufficient_evidence",
+                "recommended_next_step": "Collect missing glucose, family-history, or blood-pressure evidence before issuing a diagnostic probability under the auto policy.",
+            }
+        if selected_variant == FALLBACK_DIAGNOSTIC_VARIANT:
             p_yes = self._infer_observed_only(evidence)
             relevant_nodes = OBSERVED_ONLY_NODES
         else:
@@ -455,6 +488,9 @@ class BayesianNetwork:
             "top_drivers": top_drivers,
             "confidence": confidence,
             "model_variant": selected_variant,
+            "is_fallback_variant": selected_variant == FALLBACK_DIAGNOSTIC_VARIANT,
+            "route_reason": route_reason,
+            "status": "ok",
         }
 
     def _compute_drivers(self, evidence: dict, baseline_p: float, selected_variant: str) -> list:

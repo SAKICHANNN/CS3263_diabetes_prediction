@@ -19,9 +19,9 @@ from .paths import MUSTAFA_PATH, OUTPUTS_DIR, RESULTS_PATH
 
 def build_validation_policy_metadata(metrics_block, scope="primary_validation"):
     note = (
-        "Validation metrics use thresholds selected on the disjoint Pima validation split and should not be conflated with BRFSS fairness-policy thresholds."
+        "Validation metrics use thresholds selected on the disjoint Pima validation split and should not be conflated with BRFSS fairness-policy thresholds. External Mustafa validation reflects the partial-observation deployment path rather than the complete-evidence BN path."
         if scope == "primary_validation"
-        else "Internal holdout metrics use thresholds selected on the disjoint Pima validation split and should be interpreted separately from BRFSS fairness-policy thresholds."
+        else "Internal holdout metrics use thresholds selected on the disjoint Pima validation split and serve as the closest evaluation of the complete-evidence BN diagnostic path, separately from BRFSS fairness-policy thresholds."
     )
     thresholds = metrics_block.get("validation_selected_thresholds", {})
     return {
@@ -44,6 +44,13 @@ def build_mdp_followup_plan(coord, pi_star, T_mat, has_glucose_observation=False
             "note": "Coordinator selected DoNothing, so no MDP follow-up plan is generated.",
         }
 
+    if decision == "RequestMoreEvidence":
+        return {
+            "plan": [],
+            "initial_state": None,
+            "note": "The diagnostic layer abstained because evidence was insufficient for either the primary BN path or the observed-only fallback path. No MDP plan is generated until additional measurements are collected.",
+        }
+
     if decision in {"SeeGP", "SeeDoctor"}:
         return {
             "plan": [],
@@ -60,7 +67,14 @@ def build_mdp_followup_plan(coord, pi_star, T_mat, has_glucose_observation=False
     }
 
 
-def run_full_pipeline(verbose=True, fairness_mode="observed_only_equalized_fnr", mi_draws=30, mi_seed=4242, risk_model="auto"):
+def run_full_pipeline(
+    verbose=True,
+    fairness_mode="observed_only_equalized_fnr",
+    mi_draws=30,
+    mi_seed=4242,
+    risk_model="auto",
+    include_sensitivity_modes=False,
+):
     if risk_model not in SUPPORTED_RISK_MODELS:
         raise ValueError(f"Unsupported risk model: {risk_model}")
     if verbose:
@@ -95,6 +109,7 @@ def run_full_pipeline(verbose=True, fairness_mode="observed_only_equalized_fnr",
         print(f"  Indep.:  {'Yes' if PRIMARY_EVAL_INFO['independent'] else 'No'}")
         if "note" in PRIMARY_EVAL_INFO:
             print(f"  Note:    {PRIMARY_EVAL_INFO['note']}")
+        print("  Eval alignment: external metrics below reflect the partial-observation deployment path; the complete-evidence BN path is best represented by the internal holdout summary.")
         print(f"  Risk model request: {risk_model}")
         print(f"  Model variant used: {metrics['model_variant']}")
         print(f"  Thresholds: {metrics['validation_selected_thresholds']}")
@@ -146,16 +161,25 @@ def run_full_pipeline(verbose=True, fairness_mode="observed_only_equalized_fnr",
         print("\n" + "-" * 65)
         print("[Responsible AI] Fairness - FNR across subgroups")
         print("-" * 65)
-    fairness = fairness_analysis(bn, primary_mode=fairness_mode, mi_draws=mi_draws, mi_seed=mi_seed)
+    fairness = fairness_analysis(
+        bn,
+        primary_mode=fairness_mode,
+        mi_draws=mi_draws,
+        mi_seed=mi_seed,
+        include_sensitivity_modes=include_sensitivity_modes,
+    )
     if verbose:
         for group, vals in fairness["groups"].items():
             print(f"  {group:<20}  FNR={vals['fnr']:.1%}  FPR={vals['fpr']:.1%}")
         if "seed_aggregation" in fairness:
-            print(f"\n  Seed-aggregated final-audit mean disparity: {fairness['fnr_disparity']:.1%}")
-            print(f"  Robust fairness claim (97.5% <= 15%): {'PASS' if fairness['fair'] else 'FAIL'}")
+            print(
+                "\n  Seed-aggregated final-audit mean disparities: "
+                f"FNR={fairness['fnr_disparity']:.1%}  FPR={fairness['fpr_disparity']:.1%}"
+            )
+            print(f"  Robust fairness claim (97.5% FNR/FPR gaps <= 15%): {'PASS' if fairness['fair'] else 'FAIL'}")
         else:
-            print(f"\n  Max FNR disparity: {fairness['fnr_disparity']:.1%}")
-            print(f"  Fairness (<=15% disparity): {'PASS' if fairness['fair'] else 'FAIL'}")
+            print(f"\n  Max disparities: FNR={fairness['fnr_disparity']:.1%}  FPR={fairness['fpr_disparity']:.1%}")
+            print(f"  Fairness (FNR/FPR gaps <=15%): {'PASS' if fairness['fair'] else 'FAIL'}")
         print(f"  Fairness mode: {fairness.get('fairness_mode', fairness_mode)}")
         if fairness.get("thresholds"):
             print("  Note: Fairness uses BRFSS subgroup-specific thresholds and is reported separately from external validation metrics.")
@@ -175,33 +199,49 @@ def run_full_pipeline(verbose=True, fairness_mode="observed_only_equalized_fnr",
         if dev_summary:
             if "seed_aggregation" in fairness:
                 repeat_disp = dev_summary["per_seed_final_audit_fnr_disparity"]
+                repeat_fpr = dev_summary["per_seed_final_audit_fpr_disparity"]
                 repeat_bal = dev_summary["per_seed_final_audit_balanced_accuracy"]
                 print(
                     "  Seed summary: "
-                    f"mean disparity={repeat_disp['mean']:.1%}  "
-                    f"q97.5 disparity={repeat_disp['q975']:.1%}  "
+                    f"mean FNR gap={repeat_disp['mean']:.1%}  "
+                    f"q97.5 FNR gap={repeat_disp['q975']:.1%}  "
+                    f"q97.5 FPR gap={repeat_fpr['q975']:.1%}  "
                     f"pass rate={dev_summary['pass_rate_at_target']:.1%}  "
                     f"mean bal acc={repeat_bal['mean']:.1%}"
                 )
             else:
                 repeat_disp = dev_summary["per_repeat_fnr_disparity"]
+                repeat_fpr = dev_summary.get("per_repeat_fpr_disparity")
                 repeat_bal = dev_summary["per_repeat_balanced_accuracy"]
+                repeat_fpr_text = "" if repeat_fpr is None else f"q97.5 FPR gap={repeat_fpr['q975']:.1%}  "
                 print(
                     "  Development summary: "
-                    f"mean disparity={repeat_disp['mean']:.1%}  "
-                    f"q97.5 disparity={repeat_disp['q975']:.1%}  "
+                    f"mean FNR gap={repeat_disp['mean']:.1%}  "
+                    f"q97.5 FNR gap={repeat_disp['q975']:.1%}  "
+                    f"{repeat_fpr_text}"
                     f"mean bal acc={repeat_bal['mean']:.1%}"
                 )
         if "selection_audit_result" in fairness:
             if "summary" in fairness["selection_audit_result"]:
-                print(f"  Selection audit mean disparity: {fairness['selection_audit_result']['fnr_disparity']:.1%}")
+                print(
+                    "  Selection audit mean gaps: "
+                    f"FNR={fairness['selection_audit_result']['fnr_disparity']:.1%}  "
+                    f"FPR={fairness['selection_audit_result'].get('fpr_disparity', 0.0):.1%}"
+                )
             else:
-                print(f"  Selection audit disparity: {fairness['selection_audit_result']['fnr_disparity']:.1%}")
+                print(
+                    "  Selection audit gaps: "
+                    f"FNR={fairness['selection_audit_result']['fnr_disparity']:.1%}  "
+                    f"FPR={fairness['selection_audit_result'].get('fpr_disparity', 0.0):.1%}"
+                )
         if "statistical_inference" in fairness:
             bootstrap = fairness["statistical_inference"].get("bootstrap", {})
             if "final_audit_mean_fnr_disparity" in bootstrap:
                 ci = bootstrap["final_audit_mean_fnr_disparity"]
-                print(f"  Bootstrap CI (mean disparity): {ci['ci_lower']:.1%} - {ci['ci_upper']:.1%}")
+                fpr_ci = bootstrap.get("final_audit_mean_fpr_disparity")
+                print(f"  Bootstrap CI (mean FNR gap): {ci['ci_lower']:.1%} - {ci['ci_upper']:.1%}")
+                if fpr_ci:
+                    print(f"  Bootstrap CI (mean FPR gap): {fpr_ci['ci_lower']:.1%} - {fpr_ci['ci_upper']:.1%}")
             perm = fairness["statistical_inference"].get("permutation_test")
             if perm:
                 print(f"  Permutation test p-value: {perm['p_value']:.4f}")
@@ -234,16 +274,39 @@ def run_full_pipeline(verbose=True, fairness_mode="observed_only_equalized_fnr",
         evidence = bn.discretise(glucose=g, bmi=b, age=a, bp_diastolic=bp, family_hx=fh)
         bn_result = bn.infer(evidence)
         if verbose:
-            print(f"\n  [Agent 1 - BN] P(T2DM=Yes)={bn_result['p_yes']:.1%}  Confidence={bn_result['confidence']}  Model={bn_result['model_variant']}")
-            for d in bn_result["top_drivers"]:
-                print(f"    Driver: {d['feature']} (impact +{d['impact']:.1%})")
+            if bn_result.get("status") == "insufficient_evidence":
+                print(
+                    "\n  [Agent 1 - BN] "
+                    f"Abstained  Confidence={bn_result['confidence']}  Model={bn_result['model_variant']}"
+                )
+                print(f"    Reason: {bn_result['recommended_next_step']}")
+            else:
+                print(f"\n  [Agent 1 - BN] P(T2DM=Yes)={bn_result['p_yes']:.1%}  Confidence={bn_result['confidence']}  Model={bn_result['model_variant']}")
+                for d in bn_result["top_drivers"]:
+                    print(f"    Driver: {d['feature']} (impact +{d['impact']:.1%})")
 
-        coord = coordinator_agent(bn_result["p_yes"], constraints)
+        if bn_result.get("status") == "insufficient_evidence":
+            coord = {
+                "optimal_decision": "RequestMoreEvidence",
+                "action": bn_result["recommended_next_step"],
+                "urgency": "Deferred",
+                "eu_scores": {},
+                "eu_optimal": None,
+                "risk_tier": None,
+            }
+        else:
+            coord = coordinator_agent(bn_result["p_yes"], constraints)
         if verbose:
             print(f"\n  [Agent 2 - ID] Urgency={coord['urgency']}  Decision={coord['optimal_decision']}  EU={coord['eu_optimal']}")
             print(f"    Action: {coord['action']}")
 
-        plan_bundle = build_mdp_followup_plan(coord, pi_star, T_mat, has_glucose_observation=(g is not None), horizon=7)
+        plan_bundle = build_mdp_followup_plan(
+            coord,
+            pi_star,
+            T_mat,
+            has_glucose_observation=(g is not None),
+            horizon=7,
+        )
         plan = plan_bundle["plan"]
         if verbose:
             print("\n  [Agent 3 - MDP Plan]")
@@ -284,6 +347,12 @@ def run_full_pipeline(verbose=True, fairness_mode="observed_only_equalized_fnr",
 
     export = {
         "model_variant": risk_model,
+        "architecture": bn.get_architecture_profile(),
+        "evaluation_alignment": {
+            "primary_complete_evidence_reference": "internal_holdout_metrics",
+            "external_partial_observation_reference": "metrics",
+            "note": "The complete-evidence BN path is best represented by the internal holdout evaluation, while the external Mustafa validation measures the partial-observation deployment/fallback pathway because glucose and family-history are unavailable there.",
+        },
         "risk_model_registry": bn.get_model_registry(),
         "threshold_table": {
             "validation_selected_global_thresholds": bn.get_threshold_table(),
@@ -299,6 +368,7 @@ def run_full_pipeline(verbose=True, fairness_mode="observed_only_equalized_fnr",
                 "policy_type": fairness.get("threshold_policy_type", "group_specific_thresholds" if fairness.get("thresholds") else "global_threshold"),
                 "thresholds": fairness.get("thresholds"),
                 "scope": "BRFSS_fairness_evaluation",
+                "deployment_caveat": "Subgroup thresholds are justified only for the audited BRFSS-derived subgroup distribution and should be recalibrated before use under material distribution shift.",
                 "note": (
                     "Fairness-policy thresholds are learned on repeated disjoint BRFSS development splits, can be checked on a separate selection audit, and are summarized over multiple untouched final-audit seeds with explicit uncertainty, separately from external validation metrics."
                     if fairness.get("threshold_policy_type") == "seed_aggregated_frozen_group_specific_thresholds"
@@ -323,6 +393,8 @@ def run_full_pipeline(verbose=True, fairness_mode="observed_only_equalized_fnr",
             k: {
                 "p_yes": v["bn"]["p_yes"],
                 "model_variant": v["bn"]["model_variant"],
+                "is_fallback_variant": v["bn"].get("is_fallback_variant"),
+                "route_reason": v["bn"].get("route_reason"),
                 "urgency": v["coordinator"]["urgency"],
                 "decision": v["coordinator"]["optimal_decision"],
                 "eu": v["coordinator"]["eu_optimal"],
