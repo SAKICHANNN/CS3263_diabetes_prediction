@@ -396,9 +396,21 @@ def ablation_study(cases):
     return {key: metrics[key] for key in ["accuracy", "sensitivity", "specificity", "pr_auc", "auc", "tp", "tn", "fp", "fn"]}
 
 
-def _infer_with_soft_imputation(bn, base_evidence, glucose_probs, fhx_probs, model_variant="full_bn"):
+def _family_hx_proxy_probs(fhx_estimator, bmi, age, bp_high_flag, glucose_bucket=None):
+    if glucose_bucket is not None and hasattr(fhx_estimator, "predict_proba_given_glucose"):
+        return fhx_estimator.predict_proba_given_glucose(
+            bmi=bmi,
+            age=age,
+            bp_high_flag=bp_high_flag,
+            glucose_bucket=glucose_bucket,
+        )
+    return fhx_estimator.predict_proba(bmi=bmi, age=age, bp_high_flag=bp_high_flag)
+
+
+def _infer_with_soft_imputation(bn, base_evidence, glucose_probs, fhx_estimator, bmi, age, bp_high_flag, model_variant="full_bn"):
     p_yes = 0.0
     for g_idx in range(len(glucose_probs)):
+        fhx_probs = _family_hx_proxy_probs(fhx_estimator, bmi=bmi, age=age, bp_high_flag=bp_high_flag, glucose_bucket=g_idx)
         for fh_idx in range(len(fhx_probs)):
             weight = float(glucose_probs[g_idx]) * float(fhx_probs[fh_idx])
             if weight <= 0:
@@ -791,12 +803,20 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
             return float(bn.infer(base_evidence, compute_drivers=False, model_variant="full_bn")["p_yes"])
         if mode == "conditional_soft_impute":
             glucose_probs = glucose_imputer.predict_proba(bmi=bmi_val, age=age_num, bp_high_flag=int(row.HighBP))
-            fhx_probs = fhx_estimator.predict_proba(bmi=bmi_val, age=age_num, bp_high_flag=int(row.HighBP))
-            return _infer_with_soft_imputation(bn, base_evidence, glucose_probs, fhx_probs, model_variant="full_bn")
+            return _infer_with_soft_imputation(
+                bn,
+                base_evidence,
+                glucose_probs,
+                fhx_estimator,
+                bmi=bmi_val,
+                age=age_num,
+                bp_high_flag=int(row.HighBP),
+                model_variant="full_bn",
+            )
         if mode == "conditional_multiple_impute":
             glucose_probs = glucose_imputer.predict_proba(bmi=bmi_val, age=age_num, bp_high_flag=int(row.HighBP))
-            fhx_probs = fhx_estimator.predict_proba(bmi=bmi_val, age=age_num, bp_high_flag=int(row.HighBP))
             g_idx = int(draw_rng.choice(np.arange(len(glucose_probs)), p=glucose_probs))
+            fhx_probs = _family_hx_proxy_probs(fhx_estimator, bmi=bmi_val, age=age_num, bp_high_flag=int(row.HighBP), glucose_bucket=g_idx)
             fh_idx = int(draw_rng.choice([0, 1], p=fhx_probs))
             evidence = {**base_evidence, "Glucose": g_idx, "FamilyHx": fh_idx}
             return float(bn.infer(evidence, compute_drivers=False, model_variant="full_bn")["p_yes"])
@@ -1289,6 +1309,11 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
     soft_mode["global_threshold"] = round(float(full_threshold), 6)
     soft_mode["model_variant"] = "full_bn"
     soft_mode["imputer_covariates"] = imputer_covariates
+    soft_mode["proxy_handling"] = {
+        "family_hx_target": "FamilyHxProxy",
+        "family_hx_dependency_model": "P(FamilyHxProxy|GlucoseBucket,BMI bucket,Age bucket,BPHigh)",
+        "proxy_uncertainty_policy": "shrink_to_train_prior_plus_ood_guard",
+    }
 
     mi_draws = max(int(mi_draws), 1)
     mi_draw_results = []
@@ -1302,6 +1327,11 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
     mi_mode["global_threshold"] = round(float(full_threshold), 6)
     mi_mode["model_variant"] = "full_bn"
     mi_mode["imputer_covariates"] = imputer_covariates
+    mi_mode["proxy_handling"] = {
+        "family_hx_target": "FamilyHxProxy",
+        "family_hx_dependency_model": "P(FamilyHxProxy|GlucoseBucket,BMI bucket,Age bucket,BPHigh)",
+        "proxy_uncertainty_policy": "shrink_to_train_prior_plus_ood_guard",
+    }
 
     all_modes = {
         "observed_only": observed_mode,
