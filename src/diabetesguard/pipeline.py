@@ -167,6 +167,15 @@ def run_full_pipeline(verbose=True, fairness_mode="observed_only_equalized_fnr",
             )
         if "thresholds" in fairness:
             print(f"  Group thresholds: {fairness['thresholds']}")
+        if "repeat_summary" in fairness:
+            repeat_disp = fairness["repeat_summary"]["per_repeat_fnr_disparity"]
+            repeat_bal = fairness["repeat_summary"]["per_repeat_balanced_accuracy"]
+            print(
+                "  Repeat summary: "
+                f"mean disparity={repeat_disp['mean']:.1%}  "
+                f"q97.5 disparity={repeat_disp['q975']:.1%}  "
+                f"mean bal acc={repeat_bal['mean']:.1%}"
+            )
         if "mi_summary" in fairness:
             dsum = fairness["mi_summary"]["fnr_disparity"]
             print(f"  MI disparity interval (2.5%-97.5%): {dsum['q025']:.1%} - {dsum['q975']:.1%}")
@@ -258,10 +267,14 @@ def run_full_pipeline(verbose=True, fairness_mode="observed_only_equalized_fnr",
         "reporting_policy": {
             "external_validation_metrics": metrics["classification_policy"],
             "fairness_policy": {
-                "policy_type": "group_specific_thresholds" if fairness.get("thresholds") else "global_threshold",
+                "policy_type": fairness.get("threshold_policy_type", "group_specific_thresholds" if fairness.get("thresholds") else "global_threshold"),
                 "thresholds": fairness.get("thresholds"),
                 "scope": "BRFSS_fairness_evaluation",
-                "note": "Fairness-policy thresholds are fitted on BRFSS subgroup calibration splits and reported on disjoint balanced holdout splits, separately from external validation metrics.",
+                "note": (
+                    "Fairness-policy thresholds are re-fit on repeated disjoint BRFSS subgroup calibration splits and reported on disjoint balanced holdout splits, separately from external validation metrics."
+                    if fairness.get("threshold_policy_type") == "repeated_group_specific_threshold_procedure"
+                    else "Fairness-policy thresholds are fitted on BRFSS subgroup calibration splits and reported on disjoint balanced holdout splits, separately from external validation metrics."
+                ),
             },
         },
         "mdp_iterations": iters,

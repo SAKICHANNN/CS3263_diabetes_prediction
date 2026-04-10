@@ -16,6 +16,19 @@ from .paths import BRFSS_PATH, MUSTAFA_PATH
 
 
 DEFAULT_THRESHOLD_BASELINE = 0.40
+FAIRNESS_GROUP_SPECS = (
+    ("Young_Female", "Young", 0, 42),
+    ("Middle_Male", "Middle", 1, 43),
+    ("Senior_Mixed", "Senior", None, 44),
+)
+REPEATED_OBSERVED_ONLY_FAIRNESS_CONFIG = {
+    "repeat_count": 6,
+    "n_pos_fit": 50,
+    "n_neg_fit": 50,
+    "n_pos_report": 50,
+    "n_neg_report": 50,
+    "seed": 20260410,
+}
 
 
 def _fallback_demo_cases():
@@ -332,6 +345,18 @@ def _compute_confusion_from_scores(rows, threshold):
     }
 
 
+def _overall_metrics_from_confusion(tp, tn, fp, fn):
+    sensitivity = tp / max(tp + fn, 1)
+    specificity = tn / max(tn + fp, 1)
+    accuracy = (tp + tn) / max(tp + tn + fp + fn, 1)
+    return {
+        "accuracy": round(float(accuracy), 4),
+        "sensitivity": round(float(sensitivity), 4),
+        "specificity": round(float(specificity), 4),
+        "balanced_accuracy": round(float((sensitivity + specificity) / 2.0), 4),
+    }
+
+
 def _evaluate_scored_groups(scored_groups, thresholds):
     mode_results = {}
     total_tp = total_tn = total_fp = total_fn = 0
@@ -347,30 +372,27 @@ def _evaluate_scored_groups(scored_groups, thresholds):
     max_fnr = max(v["fnr"] for v in mode_results.values())
     min_fnr = min(v["fnr"] for v in mode_results.values())
     disparity = round(max_fnr - min_fnr, 4)
-    sensitivity = total_tp / max(total_tp + total_fn, 1)
-    specificity = total_tn / max(total_tn + total_fp, 1)
-    accuracy = (total_tp + total_tn) / max(total_tp + total_tn + total_fp + total_fn, 1)
     return {
         "groups": mode_results,
         "fnr_disparity": disparity,
         "fair": disparity <= 0.15,
         "source": "BRFSS_2015",
-        "overall": {
-            "accuracy": round(float(accuracy), 4),
-            "sensitivity": round(float(sensitivity), 4),
-            "specificity": round(float(specificity), 4),
-            "balanced_accuracy": round(float((sensitivity + specificity) / 2.0), 4),
-        },
+        "overall": _overall_metrics_from_confusion(total_tp, total_tn, total_fp, total_fn),
     }
 
 
-def _balanced_sample_metadata(calibration_mode):
+def _balanced_sample_metadata(
+    calibration_mode,
+    sample_design_label="balanced_case_control_holdout",
+    report_split="disjoint_balanced_case_control_split",
+    note="Fairness subgroup metrics are reported on balanced case-control holdout samples for stable FNR/FPR comparison; overall accuracy fields are not prevalence-representative population estimates.",
+):
     return {
-        "sample_design_label": "balanced_case_control_holdout",
+        "sample_design_label": sample_design_label,
         "population_representative": False,
         "calibration_split": calibration_mode,
-        "report_split": "disjoint_balanced_case_control_split",
-        "note": "Fairness subgroup metrics are reported on balanced case-control holdout samples for stable FNR/FPR comparison; overall accuracy fields are not prevalence-representative population estimates.",
+        "report_split": report_split,
+        "note": note,
     }
 
 
@@ -393,32 +415,116 @@ def _candidate_thresholds(rows, baseline_threshold=DEFAULT_THRESHOLD_BASELINE):
     return sorted(candidates)
 
 
+def _group_operating_points(rows, baseline_threshold=DEFAULT_THRESHOLD_BASELINE):
+    best_by_fnr = {}
+    for threshold in _candidate_thresholds(rows, baseline_threshold=baseline_threshold):
+        stats = _compute_confusion_from_scores(rows, threshold)
+        fnr_key = float(stats["fnr"])
+        point = {
+            **stats,
+            "threshold": float(threshold),
+            "threshold_shift": abs(float(threshold) - float(baseline_threshold)),
+        }
+        existing = best_by_fnr.get(fnr_key)
+        candidate_key = (float(point["fpr"]), float(point["threshold_shift"]), -float(point["threshold"]))
+        if existing is None:
+            best_by_fnr[fnr_key] = point
+            continue
+        existing_key = (float(existing["fpr"]), float(existing["threshold_shift"]), -float(existing["threshold"]))
+        if candidate_key < existing_key:
+            best_by_fnr[fnr_key] = point
+    return sorted(best_by_fnr.values(), key=lambda item: (float(item["fnr"]), float(item["fpr"]), float(item["threshold_shift"])))
+
+
 def _optimise_equalized_fnr_thresholds(scored_groups, target_disparity=0.15, baseline_threshold=DEFAULT_THRESHOLD_BASELINE):
     group_names = list(scored_groups.keys())
-    candidate_map = {group_name: _candidate_thresholds(rows, baseline_threshold=baseline_threshold) for group_name, rows in scored_groups.items()}
+    candidate_map = {group_name: _group_operating_points(rows, baseline_threshold=baseline_threshold) for group_name, rows in scored_groups.items()}
     best = None
     best_thresholds = None
     best_eval = None
 
-    def _objective(eval_result, thresholds):
+    def _objective(eval_result, thresholds, fnr_values):
         disparity = float(eval_result["fnr_disparity"])
         overall = eval_result["overall"]
         max_fpr = max(group["fpr"] for group in eval_result["groups"].values())
         threshold_shift = sum(abs(float(thresholds[group_name]) - baseline_threshold) for group_name in group_names)
+        fnr_spread = sum(abs(float(fnr) - float(np.mean(fnr_values))) for fnr in fnr_values)
         meets_target = disparity <= target_disparity
         if meets_target:
-            return (0, -float(overall["balanced_accuracy"]), max_fpr, disparity, threshold_shift)
-        return (1, disparity, -float(overall["balanced_accuracy"]), max_fpr, threshold_shift)
+            return (0, -float(overall["balanced_accuracy"]), max_fpr, disparity, fnr_spread, threshold_shift)
+        return (1, disparity, -float(overall["balanced_accuracy"]), max_fpr, fnr_spread, threshold_shift)
 
-    for threshold_tuple in product(*[candidate_map[group_name] for group_name in group_names]):
-        thresholds = {group_name: float(threshold_tuple[idx]) for idx, group_name in enumerate(group_names)}
-        eval_result = _evaluate_scored_groups(scored_groups, thresholds)
-        objective = _objective(eval_result, thresholds)
+    for point_tuple in product(*[candidate_map[group_name] for group_name in group_names]):
+        thresholds = {group_name: float(point_tuple[idx]["threshold"]) for idx, group_name in enumerate(group_names)}
+        mode_results = {group_name: {k: point_tuple[idx][k] for k in ("tp", "tn", "fp", "fn", "fnr", "fpr", "n")} for idx, group_name in enumerate(group_names)}
+        total_tp = sum(int(point["tp"]) for point in point_tuple)
+        total_tn = sum(int(point["tn"]) for point in point_tuple)
+        total_fp = sum(int(point["fp"]) for point in point_tuple)
+        total_fn = sum(int(point["fn"]) for point in point_tuple)
+        fnr_values = [float(point["fnr"]) for point in point_tuple]
+        eval_result = {
+            "groups": mode_results,
+            "fnr_disparity": round(float(max(fnr_values) - min(fnr_values)), 4),
+            "fair": round(float(max(fnr_values) - min(fnr_values)), 4) <= 0.15,
+            "source": "BRFSS_2015",
+            "overall": _overall_metrics_from_confusion(total_tp, total_tn, total_fp, total_fn),
+        }
+        objective = _objective(eval_result, thresholds, fnr_values)
         if best is None or objective < best:
             best = objective
             best_thresholds = thresholds
             best_eval = eval_result
     return best_thresholds, best_eval
+
+
+def _score_observed_only_frame_fast(bn, frame):
+    if frame.empty:
+        return pd.DataFrame(columns=["score", "label"])
+
+    model = bn.fitted_models["observed_only_bn"]
+    bmi_vals = frame["BMI"].astype(float).fillna(float(model.feature_means["BMI"])).to_numpy(dtype=float)
+    age_vals = frame["Age"].astype(int).map(BRFSS_AGE_MIDPOINT).fillna(float(model.feature_means["Age"])).to_numpy(dtype=float)
+    bp_vals = frame["HighBP"].astype(int).map(HIGHBP_TO_DIASTOLIC_PROXY).fillna(float(model.feature_means["BloodPressure"])).to_numpy(dtype=float)
+    x = np.column_stack([bmi_vals, age_vals, bp_vals]).astype(float)
+    x_scaled = (x - model.scaler_mean) / np.maximum(model.scaler_scale, 1e-6)
+    logits = x_scaled @ model.coef + float(model.intercept)
+    probs = 1.0 / (1.0 + np.exp(-logits))
+    return pd.DataFrame({"score": probs.astype(float), "label": frame["label"].astype(int).to_numpy(dtype=int)})
+
+
+def _partition_scored_group_for_repeats(score_frame, n_pos_fit, n_neg_fit, n_pos_report, n_neg_report, repeat_count, seed):
+    pos_pool = score_frame[score_frame["label"] == 1].sample(frac=1.0, random_state=seed).reset_index(drop=True)
+    neg_pool = score_frame[score_frame["label"] == 0].sample(frac=1.0, random_state=seed + 1000).reset_index(drop=True)
+    needed_pos = int(repeat_count) * int(n_pos_fit + n_pos_report)
+    needed_neg = int(repeat_count) * int(n_neg_fit + n_neg_report)
+    if len(pos_pool) < needed_pos or len(neg_pool) < needed_neg:
+        raise ValueError("Insufficient subgroup data for repeated disjoint fairness partitions.")
+
+    partitions = []
+    pos_block = int(n_pos_fit + n_pos_report)
+    neg_block = int(n_neg_fit + n_neg_report)
+    for repeat_idx in range(int(repeat_count)):
+        pos_offset = repeat_idx * pos_block
+        neg_offset = repeat_idx * neg_block
+        calibration_df = pd.concat(
+            [
+                pos_pool.iloc[pos_offset : pos_offset + int(n_pos_fit)],
+                neg_pool.iloc[neg_offset : neg_offset + int(n_neg_fit)],
+            ]
+        )
+        report_df = pd.concat(
+            [
+                pos_pool.iloc[pos_offset + int(n_pos_fit) : pos_offset + pos_block],
+                neg_pool.iloc[neg_offset + int(n_neg_fit) : neg_offset + neg_block],
+            ]
+        )
+        partitions.append(
+            {
+                "calibration": [(float(row.score), int(row.label)) for _, row in calibration_df.iterrows()],
+                "report": [(float(row.score), int(row.label)) for _, row in report_df.iterrows()],
+            }
+        )
+    return partitions
 
 
 def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=30, mi_seed=4242):
@@ -504,14 +610,15 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
 
     subgroup_calibration_data = {}
     subgroup_report_data = {}
-    for group_name, age_val, sex_val, seed in [
-        ("Young_Female", "Young", 0, 42),
-        ("Middle_Male", "Middle", 1, 43),
-        ("Senior_Mixed", "Senior", None, 44),
-    ]:
+    subgroup_score_pools = {}
+    for group_name, age_val, sex_val, seed in FAIRNESS_GROUP_SPECS:
         calibration_grp, report_grp = _split_subgroup(age_val, sex_val, seed=seed)
         subgroup_calibration_data[group_name] = calibration_grp
         subgroup_report_data[group_name] = report_grp
+        mask = brfss.age_group == age_val
+        if sex_val is not None:
+            mask = mask & (brfss.Sex == sex_val)
+        subgroup_score_pools[group_name] = _score_observed_only_frame_fast(bn, brfss[mask].dropna().copy())
 
     def _attach_sample_metadata(result, calibration_mode):
         return {**result, "overall_metadata": _balanced_sample_metadata(calibration_mode)}
@@ -606,6 +713,113 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
         )
         return pooled
 
+    def _evaluate_repeated_observed_only_equalized_fnr():
+        cfg = REPEATED_OBSERVED_ONLY_FAIRNESS_CONFIG
+        repeat_count = int(cfg["repeat_count"])
+        partitions = {}
+        for idx, group_name in enumerate(subgroup_score_pools):
+            partitions[group_name] = _partition_scored_group_for_repeats(
+                subgroup_score_pools[group_name],
+                n_pos_fit=int(cfg["n_pos_fit"]),
+                n_neg_fit=int(cfg["n_neg_fit"]),
+                n_pos_report=int(cfg["n_pos_report"]),
+                n_neg_report=int(cfg["n_neg_report"]),
+                repeat_count=repeat_count,
+                seed=int(cfg["seed"]) + idx,
+            )
+
+        pooled_counts = {group_name: {"tp": 0, "tn": 0, "fp": 0, "fn": 0, "n": 0} for group_name in subgroup_score_pools}
+        repeat_disparities = []
+        repeat_balanced_accuracy = []
+        repeat_thresholds = []
+        for repeat_idx in range(repeat_count):
+            calibration_scores = {group_name: partitions[group_name][repeat_idx]["calibration"] for group_name in subgroup_score_pools}
+            report_scores = {group_name: partitions[group_name][repeat_idx]["report"] for group_name in subgroup_score_pools}
+            thresholds, _ = _optimise_equalized_fnr_thresholds(calibration_scores, target_disparity=0.15, baseline_threshold=observed_threshold)
+            repeat_eval = _evaluate_scored_groups(report_scores, thresholds)
+            repeat_disparities.append(float(repeat_eval["fnr_disparity"]))
+            repeat_balanced_accuracy.append(float(repeat_eval["overall"]["balanced_accuracy"]))
+            repeat_thresholds.append({group_name: round(float(thresholds[group_name]), 6) for group_name in subgroup_score_pools})
+            for group_name, stats in repeat_eval["groups"].items():
+                pooled_counts[group_name]["tp"] += int(stats["tp"])
+                pooled_counts[group_name]["tn"] += int(stats["tn"])
+                pooled_counts[group_name]["fp"] += int(stats["fp"])
+                pooled_counts[group_name]["fn"] += int(stats["fn"])
+                pooled_counts[group_name]["n"] += int(stats["n"])
+
+        pooled_groups = {}
+        total_tp = total_tn = total_fp = total_fn = 0
+        for group_name, counts in pooled_counts.items():
+            tp = int(counts["tp"])
+            tn = int(counts["tn"])
+            fp = int(counts["fp"])
+            fn = int(counts["fn"])
+            pooled_groups[group_name] = {
+                "tp": tp,
+                "tn": tn,
+                "fp": fp,
+                "fn": fn,
+                "fnr": round(fn / max(tp + fn, 1), 4),
+                "fpr": round(fp / max(tn + fp, 1), 4),
+                "n": int(counts["n"]),
+            }
+            total_tp += tp
+            total_tn += tn
+            total_fp += fp
+            total_fn += fn
+
+        pooled_disparity = round(float(max(group["fnr"] for group in pooled_groups.values()) - min(group["fnr"] for group in pooled_groups.values())), 4)
+        pooled = {
+            "groups": pooled_groups,
+            "fnr_disparity": pooled_disparity,
+            "fair": pooled_disparity <= 0.15,
+            "source": "BRFSS_2015",
+            "overall": _overall_metrics_from_confusion(total_tp, total_tn, total_fp, total_fn),
+        }
+        pooled = {
+            **pooled,
+            "overall_metadata": _balanced_sample_metadata(
+                "repeated_disjoint_balanced_case_control_calibration_splits",
+                sample_design_label="repeated_disjoint_balanced_case_control_holdout",
+                report_split="repeated_disjoint_balanced_case_control_report_splits",
+                note="Fairness subgroup metrics pool multiple disjoint balanced case-control report splits. Thresholds are re-fit on separate balanced calibration splits for each repeat; overall accuracy fields remain non-prevalence-representative.",
+            ),
+            "threshold_strategy": "repeated_group_specific_equalized_fnr_search",
+            "threshold_policy_type": "repeated_group_specific_threshold_procedure",
+            "thresholds": {
+                group_name: round(float(np.median([repeat_threshold[group_name] for repeat_threshold in repeat_thresholds])), 6)
+                for group_name in subgroup_score_pools
+            },
+            "threshold_summary": {
+                group_name: _summary_stats([repeat_threshold[group_name] for repeat_threshold in repeat_thresholds]) for group_name in subgroup_score_pools
+            },
+            "repeat_thresholds": repeat_thresholds,
+            "repeat_summary": {
+                "repeat_count": repeat_count,
+                "per_repeat_fnr_disparity": _summary_stats(repeat_disparities),
+                "per_repeat_balanced_accuracy": _summary_stats(repeat_balanced_accuracy),
+            },
+            "repeat_design": {
+                "sample_design_label": "repeated_disjoint_balanced_case_control",
+                "disjoint_across_repeats": True,
+                "per_repeat_calibration": {"positive": int(cfg["n_pos_fit"]), "negative": int(cfg["n_neg_fit"])},
+                "per_repeat_report": {"positive": int(cfg["n_pos_report"]), "negative": int(cfg["n_neg_report"])},
+                "total_report_rows_per_group": int(repeat_count * (int(cfg["n_pos_report"]) + int(cfg["n_neg_report"]))),
+            },
+            "optimisation_target": {
+                "fairness_metric": "fnr_disparity",
+                "target_max_disparity": 0.15,
+                "secondary_objective": "maximise_balanced_accuracy_then_minimise_max_fpr",
+                "baseline_threshold": round(float(observed_threshold), 6),
+            },
+            "threshold_fit_sample": {
+                "sample_design_label": "repeated_disjoint_balanced_case_control_calibration_splits",
+                "note": "Each repeat fits subgroup thresholds on a balanced calibration split and evaluates them on a disjoint balanced report split from the same subgroup pool; repeats do not reuse cases within a subgroup-label pool.",
+            },
+            "model_variant": "observed_only_bn",
+        }
+        return pooled
+
     full_threshold = bn.get_validation_threshold("full_bn")
     observed_threshold = bn.get_validation_threshold("observed_only_bn")
     observed_fit_scores = _score_groups(subgroup_calibration_data, "observed_only")
@@ -618,7 +832,7 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
 
     eo_thresholds, _ = _optimise_equalized_fnr_thresholds(observed_fit_scores, target_disparity=0.15, baseline_threshold=observed_threshold)
     eo_eval = _attach_sample_metadata(_evaluate_scored_groups(observed_report_scores, eo_thresholds), calibration_mode="balanced_case_control_calibration_split")
-    observed_eo_mode = {
+    observed_eo_single_split_mode = {
         **eo_eval,
         "threshold_strategy": "group_specific_equalized_fnr_search",
         "thresholds": {group_name: round(float(threshold), 6) for group_name, threshold in eo_thresholds.items()},
@@ -634,6 +848,7 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
         },
         "model_variant": "observed_only_bn",
     }
+    observed_eo_mode = _evaluate_repeated_observed_only_equalized_fnr()
 
     marginalise_mode = _eval_mode("marginalise", full_threshold, "pima_validation_selected_global_threshold")
     marginalise_mode["global_threshold"] = round(float(full_threshold), 6)
@@ -665,6 +880,7 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
         "leakage_sim": leakage_mode,
         "observed_only": observed_mode,
         "observed_only_equalized_fnr": observed_eo_mode,
+        "observed_only_equalized_fnr_single_split": observed_eo_single_split_mode,
         "marginalise": marginalise_mode,
         "conditional_soft_impute": soft_mode,
         "conditional_multiple_impute": mi_mode,
@@ -672,6 +888,7 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
     all_modes["leakage_sim"]["valid_for_reporting"] = False
     all_modes["observed_only"]["valid_for_reporting"] = True
     all_modes["observed_only_equalized_fnr"]["valid_for_reporting"] = True
+    all_modes["observed_only_equalized_fnr_single_split"]["valid_for_reporting"] = False
     all_modes["marginalise"]["valid_for_reporting"] = True
     all_modes["conditional_soft_impute"]["valid_for_reporting"] = True
     all_modes["conditional_multiple_impute"]["valid_for_reporting"] = True
