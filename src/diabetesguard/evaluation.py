@@ -1644,6 +1644,12 @@ def evaluate_ood_mustafa(bn, mustafa_path=MUSTAFA_PATH):
         return {"error": "Mustafa dataset not found", "path": mustafa_path}
     cases, meta = _load_mustafa_external_cases()
     metrics = evaluate_bn(bn, cases)
+    if metrics["model_variant"] == "observed_only_bn":
+        note = "External Mustafa validation uses the observed-only fallback path because glucose and family-history are unavailable in this dataset."
+    elif metrics["model_variant"] == "full_bn":
+        note = "External Mustafa validation is being forced through full_bn under partial observation; this is an override analysis rather than the default deployment-aligned fallback path."
+    else:
+        note = "External Mustafa validation follows the requested runtime path over partial-observation inputs; interpret this block together with the exported evaluation-alignment metadata."
     return {
         "dataset": "Mustafa_iammustafatz",
         "n": len(cases),
@@ -1662,6 +1668,8 @@ def evaluate_ood_mustafa(bn, mustafa_path=MUSTAFA_PATH):
         "model_variant": metrics["model_variant"],
         "selected_threshold": metrics.get("selected_threshold", metrics["validation_selected_thresholds"]),
         "unique_score_count": metrics["unique_score_count"],
+        "coverage_metrics": metrics.get("coverage_metrics"),
+        "coverage_adjusted_metrics": metrics.get("coverage_adjusted_metrics"),
         "sample_design": meta.get("sample_design"),
         "prevalence_representative": meta.get("prevalence_representative"),
         "metric_interpretation": {
@@ -1669,5 +1677,5 @@ def evaluate_ood_mustafa(bn, mustafa_path=MUSTAFA_PATH):
             "prevalence_sensitive_metrics_caveat": meta.get("metric_caveat"),
             "thresholded_metrics_context": "balanced_case_control_audit_sample",
         },
-        "note": "Observed-only external validation uses the fitted observed-only risk model and does not impute Glucose or FamilyHx.",
+        "note": note,
     }

@@ -231,15 +231,22 @@ def run_full_pipeline(
         print(f"  Sensitivity: {internal_metrics['sensitivity']:.1%}")
         print(f"  Specificity: {internal_metrics['specificity']:.1%}")
         print(f"  AUC / PR-AUC:{internal_metrics['auc']:.3f} / {internal_metrics['pr_auc']:.3f}")
+        if internal_metrics.get("metric_interpretation", {}).get("prevalence_sensitive_metrics_caveat"):
+            print(f"  Metric caveat: {internal_metrics['metric_interpretation']['prevalence_sensitive_metrics_caveat']}")
         if risk_model != "full_bn":
             print(
                 "  Complete-evidence reference (fixed full_bn): "
                 f"AUC / PR-AUC {internal_complete_metrics['auc']:.3f} / {internal_complete_metrics['pr_auc']:.3f}"
             )
+            if internal_complete_metrics.get("metric_interpretation", {}).get("prevalence_sensitive_metrics_caveat"):
+                print(
+                    "  Complete-evidence caveat: "
+                    f"{internal_complete_metrics['metric_interpretation']['prevalence_sensitive_metrics_caveat']}"
+                )
 
     if verbose:
         print("\n" + "-" * 65)
-        print("[Responsible AI] Fairness - FNR across subgroups")
+        print("[Responsible AI] Fairness - FNR/FPR disparities with coverage guardrail")
         print("-" * 65)
     fairness = fairness_analysis(
         bn,
