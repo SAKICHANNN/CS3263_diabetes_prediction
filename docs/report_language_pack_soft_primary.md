@@ -22,7 +22,9 @@ audits with uncertainty summaries. The audited groups are the three BRFSS-derive
 The headline fairness statement should be written narrowly. A pass means that the project's
 primary audited criterion is met on these three age-based BRFSS groups: mean subgroup
 `FNR disparity <= 0.15` together with the observed-feature coverage guardrail. It should not
-be phrased as a universal fairness guarantee across all demographic partitions.
+be phrased as a universal fairness guarantee across all demographic partitions. In exported
+artifacts, `primary_fairness_pass` is the canonical field; the older `fair` field is only a
+compatibility alias.
 
 ## Robustness Positioning
 

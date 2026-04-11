@@ -17,6 +17,20 @@ _TIER_CENTERS = [
 ]
 
 
+def tier_interval(p_yes):
+    tier = risk_tier(p_yes)
+    lower = float(_TIER_BOUNDARIES[tier])
+    upper = float(_TIER_BOUNDARIES[tier + 1])
+    return {"tier": int(tier), "lower": lower, "upper": upper}
+
+
+def within_tier_position(p_yes):
+    interval = tier_interval(p_yes)
+    width = max(float(interval["upper"]) - float(interval["lower"]), 1e-9)
+    position = (float(p_yes) - float(interval["lower"])) / width
+    return float(np.clip(position, 0.0, 1.0))
+
+
 def risk_tier(p_yes):
     for i, t in enumerate(URGENCY_THRESHOLDS):
         if p_yes < t:
@@ -55,18 +69,25 @@ def coordinator_agent(p_yes, user_constraints=None):
 
     optimal = max(eu_scores, key=eu_scores.get)
     tier = risk_tier(p_yes)
+    interval = tier_interval(p_yes)
+    tier_pos = within_tier_position(p_yes)
     action_map = {
-        "DoNothing": "Maintain current lifestyle. Re-assess in 6 months.",
-        "MonitorHome": "Monitor glucose and weight at home weekly. Re-assess in 4 weeks.",
-        "SeeGP": "Book a GP appointment within 2 weeks for fasting glucose test.",
-        "SeeDoctor": "See a doctor or specialist urgently within 3-5 days.",
+        "DoNothing": "Maintain current lifestyle and re-check if symptoms or major risk factors change.",
+        "MonitorHome": "Increase home monitoring and collect additional follow-up evidence before the next review.",
+        "SeeGP": "Arrange a routine GP review for confirmatory assessment and testing.",
+        "SeeDoctor": "Seek prompt in-person clinical review.",
     }
     return {
+        "p_yes": float(p_yes),
         "optimal_decision": optimal,
         "action": action_map[optimal],
         "urgency": URGENCY_LABELS[tier],
         "eu_scores": eu_scores,
         "eu_optimal": eu_scores[optimal],
         "risk_tier": tier,
+        "risk_interval": interval,
+        "within_tier_position": round(float(tier_pos), 6),
+        "decision_policy_type": "project_expected_utility_policy",
+        "decision_policy_note": "Coordinator actions are selected by the project's utility table and are not externally validated service-level timing commitments.",
     }
 

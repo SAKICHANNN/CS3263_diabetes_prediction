@@ -139,6 +139,7 @@ Surviving behavior:
 
 - [coordinator.py](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/src/diabetesguard/coordinator.py) maps `p_yes` into triage actions and urgency.
 - [mdp.py](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/src/diabetesguard/mdp.py) is used only for `MonitorHome` representative follow-up trajectory generation.
+- The `MonitorHome` follow-up policy is now re-solved per case using upstream continuous risk position, route confidence, and user constraints rather than treating every same-tier case as identical.
 - Abstention now bypasses downstream diagnosis/triage misuse and becomes `RequestMoreEvidence` at the pipeline level.
 
 Net effect:
@@ -167,6 +168,7 @@ If someone wants the current final state rather than the historical journey, the
 - [README.md](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/README.md)
 - [docs/justification.md](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/docs/justification.md)
 - [docs/fix_log_2026-04-11_final_submission_alignment.md](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/docs/fix_log_2026-04-11_final_submission_alignment.md)
+- [docs/fix_log_2026-04-11_layer_alignment_and_standard_semantics.md](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/docs/fix_log_2026-04-11_layer_alignment_and_standard_semantics.md)
 - [docs/system_evolution_log_2026-04-10.md](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/docs/system_evolution_log_2026-04-10.md)
 - [docs/fix_log_2026-04-10.md](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/docs/fix_log_2026-04-10.md)
 - [outputs/results.json](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/outputs/results.json)

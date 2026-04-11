@@ -20,7 +20,7 @@ The current final architecture is:
 - `observed_only_bn`: fallback path when only `BMI`, `Age`, and `HighBP/BP` are available
 - `auto`: route to primary path when justified, route to fallback when only observed-only features exist, and abstain otherwise
 - coordinator: convert `p_yes` into a triage action using expected utility
-- MDP: generate a representative follow-up trajectory only for `MonitorHome` cases
+- MDP: generate a representative follow-up trajectory only for `MonitorHome` cases, re-solving the downstream policy using upstream risk/context
 
 This architecture is more defensible than forcing one model to handle all evidence patterns,
 because the code no longer pretends that `Glucose` and `FamilyHx` exist when they do not.
@@ -138,13 +138,15 @@ The MDP remains a simplified downstream decision layer with these fixed project 
 Current justified interpretation:
 
 - the MDP is only entered after a `MonitorHome` coordinator decision
-- the exported output is a **representative most-likely trajectory** under the learned policy
+- the downstream policy is re-solved per case using upstream `p_yes`, coordinator within-tier position, route confidence, and user constraints
+- the exported output is a **representative most-likely trajectory** under that case-conditioned policy
 - it is not a patient-specific guaranteed care plan and should not be described that way in the report
 
 Why this wording matters:
 
 - transitions are stochastic
 - the export routine advances by repeatedly taking the highest-probability successor state
+- the state space is still simplified, but the downstream policy now inherits more of the upstream case context instead of collapsing every `MonitorHome` case in the same tier to one shared rollout
 - so the output is best understood as an illustrative rollout of the policy logic
 
 ## 7. Fairness Protocol
@@ -154,7 +156,9 @@ The current reportable fairness path is:
 - mode: `observed_only_equalized_fnr`
 - risk path: observed-only fallback scorer
 - audited groups: BRFSS-derived `Young_Mixed`, `Middle_Mixed`, `Senior_Mixed`
-- primary course-facing pass rule: mean subgroup `FNR disparity <= 0.15`
+- canonical course-facing pass field: `primary_fairness_pass`
+- legacy alias retained for compatibility: `fair`
+- primary audited pass rule: mean subgroup `FNR disparity <= 0.15`
 - deployment guardrail: minimum subgroup observed-feature coverage must also pass
 - stricter supplementary audit: parity-ratio stress testing and additional uncertainty summaries
 
@@ -164,7 +168,7 @@ Important scope limits:
 - it is not a blanket claim of fairness for all demographic partitions
 - the audit uses balanced case-control subgroup samples for threshold fitting and final audit, so thresholded rates are not deployment-prevalence estimates
 
-This is why the README and report must name the audited groups explicitly when presenting a fairness pass.
+This is why the README and report must name the audited groups explicitly when presenting a fairness pass, and should prefer the term `primary_fairness_pass` over the older generic `fair` label.
 
 ## 8. Imputation Role
 
@@ -201,7 +205,7 @@ For final submission clarity, the project should not claim that:
 
 The stronger and defensible claim is:
 
-- the final project uses a split-aware diagnostic pipeline, a continuous-EU coordinator, a representative follow-up MDP rollout, and a clearly scoped observed-only fairness audit with explicit caveats.
+- the final project uses a split-aware diagnostic pipeline, a continuous-EU coordinator, a case-conditioned representative follow-up MDP rollout, and a clearly scoped observed-only fairness audit with explicit caveats.
 
 ## References
 

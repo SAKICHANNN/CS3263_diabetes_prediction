@@ -487,6 +487,7 @@ def _apply_coverage_guardrail(result, deployment_missingness_audit):
     output["supplementary_parity_ratio_stress_test_pass_without_coverage_guardrail"] = parity_ratio_stress_pass
     output["fair_semantics"] = {
         "top_level_fair_field": "primary_fairness_pass",
+        "legacy_alias_field": "fair",
         "meaning": "Top-level fair means the primary course-facing fairness target is met: FNR disparity <= project target and the coverage guardrail passes. It does not imply the supplementary parity-ratio stress test also passes.",
         "supplementary_stress_test_field": "additional_robustness_stress_test.pass",
     }

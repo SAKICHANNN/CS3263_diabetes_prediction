@@ -17,6 +17,27 @@ from .mdp import ACTION_NAMES, GAMMA, build_transitions_rewards, encode_state, e
 from .paths import MUSTAFA_PATH, OUTPUTS_DIR, RESULTS_PATH
 
 
+def _build_followup_policy_context(bn_result, coord, constraints=None, has_glucose_observation=False):
+    constraints = constraints or {}
+    confidence = str(bn_result.get("confidence", ""))
+    low_confidence = bool(
+        constraints.get("low_confidence")
+        or confidence in {"Low", "Medium", "Insufficient"}
+        or bn_result.get("is_fallback_variant")
+    )
+    return {
+        "p_yes": float(coord.get("p_yes", bn_result.get("p_yes", 0.5))),
+        "within_tier_position": float(coord.get("within_tier_position", 0.5)),
+        "low_confidence": low_confidence,
+        "cost_sensitive": bool(constraints.get("cost_sensitive")),
+        "time_constrained": bool(constraints.get("time_constrained")),
+        "tests_already_done": bool(has_glucose_observation),
+        "fallback_variant": bool(bn_result.get("is_fallback_variant")),
+        "route_reason": bn_result.get("route_reason"),
+        "decision_policy_type": coord.get("decision_policy_type"),
+    }
+
+
 def build_validation_policy_metadata(metrics_block, scope="primary_validation", reference_role="requested_runtime_path"):
     note = (
         "Validation metrics use thresholds selected on the disjoint Pima validation split and should not be conflated with BRFSS fairness-policy thresholds. External Mustafa validation reflects the partial-observation deployment path rather than the complete-evidence BN path."
@@ -73,7 +94,7 @@ def build_evaluation_alignment(risk_model):
     }
 
 
-def build_mdp_followup_trajectory(coord, pi_star, T_mat, has_glucose_observation=False, horizon=7):
+def build_mdp_followup_trajectory(coord, bn_result, user_constraints=None, has_glucose_observation=False, horizon=7):
     decision = coord["optimal_decision"]
     risk_tier = coord["risk_tier"]
 
@@ -82,6 +103,8 @@ def build_mdp_followup_trajectory(coord, pi_star, T_mat, has_glucose_observation
             "trajectory": [],
             "initial_state": None,
             "note": "Coordinator selected DoNothing, so no MDP representative follow-up trajectory is generated.",
+            "followup_policy_context": None,
+            "policy_iterations": None,
         }
 
     if decision == "RequestMoreEvidence":
@@ -89,6 +112,8 @@ def build_mdp_followup_trajectory(coord, pi_star, T_mat, has_glucose_observation
             "trajectory": [],
             "initial_state": None,
             "note": "The diagnostic layer abstained because evidence was insufficient for either the primary BN path or the observed-only fallback path. No MDP representative trajectory is generated until additional measurements are collected.",
+            "followup_policy_context": None,
+            "policy_iterations": None,
         }
 
     if decision in {"SeeGP", "SeeDoctor"}:
@@ -96,23 +121,35 @@ def build_mdp_followup_trajectory(coord, pi_star, T_mat, has_glucose_observation
             "trajectory": [],
             "initial_state": None,
             "note": f"Coordinator selected {decision}, so the immediate clinical escalation stands without an MDP representative follow-up trajectory.",
+            "followup_policy_context": None,
+            "policy_iterations": None,
         }
 
     tests_done = 1 if has_glucose_observation else 0
     init_state = encode_state(risk_tier, tests_done, 0, 0)
+    followup_policy_context = _build_followup_policy_context(
+        bn_result,
+        coord,
+        constraints=user_constraints,
+        has_glucose_observation=has_glucose_observation,
+    )
+    T_case, R_case = build_transitions_rewards(followup_context=followup_policy_context)
+    _, pi_case, case_iters = value_iteration(T_case, R_case)
     return {
-        "trajectory": extract_representative_trajectory(pi_star, T_mat, init_state, horizon=horizon),
+        "trajectory": extract_representative_trajectory(pi_case, T_case, init_state, horizon=horizon),
         "initial_state": init_state,
-        "note": "MDP representative follow-up trajectory starts after the coordinator's MonitorHome decision, carries forward whether glucose has already been observed, and does not assume symptom logs or clinician visits are already complete. It is a most-likely policy rollout, not a patient-specific guaranteed care plan.",
+        "note": "MDP representative follow-up trajectory starts after the coordinator's MonitorHome decision, carries forward whether glucose has already been observed, and conditions the downstream policy on the upstream continuous risk estimate, route confidence, and user constraints. It is a most-likely policy rollout, not a patient-specific guaranteed care plan.",
+        "followup_policy_context": followup_policy_context,
+        "policy_iterations": int(case_iters),
     }
 
 
-def build_mdp_followup_plan(coord, pi_star, T_mat, has_glucose_observation=False, horizon=7):
+def build_mdp_followup_plan(coord, bn_result, user_constraints=None, has_glucose_observation=False, horizon=7):
     """Backward-compatible alias for representative trajectory generation."""
     bundle = build_mdp_followup_trajectory(
         coord,
-        pi_star,
-        T_mat,
+        bn_result,
+        user_constraints=user_constraints,
         has_glucose_observation=has_glucose_observation,
         horizon=horizon,
     )
@@ -143,9 +180,9 @@ def run_full_pipeline(
     T_mat, R_mat = build_transitions_rewards()
     V_star, pi_star, iters = value_iteration(T_mat, R_mat)
     if verbose:
-        print(f"  Value Iteration converged in {iters} iterations (gamma={GAMMA})")
-        print(f"  V*(first 8 states): {[round(float(v), 2) for v in V_star[:8]]}")
-        print(f"  Optimal policy (first 8): {[ACTION_NAMES[p] for p in pi_star[:8]]}")
+        print(f"  Reference Value Iteration converged in {iters} iterations (gamma={GAMMA})")
+        print(f"  Reference V*(first 8 states): {[round(float(v), 2) for v in V_star[:8]]}")
+        print(f"  Reference policy (first 8): {[ACTION_NAMES[p] for p in pi_star[:8]]}")
 
     if verbose:
         print("\n" + "-" * 65)
@@ -439,6 +476,7 @@ def run_full_pipeline(
     demo_patients = [
         ("Alice, 28F - Low risk", 88, 22.5, 28, 70, False, None),
         ("Mia, 35F - MonitorHome follow-up", 100, 26.0, 35, 78, True, None),
+        ("Noah, 42M - Observed-only MonitorHome", None, 29.5, 42, 82, None, None),
         ("Bob, 45M - Moderate risk", 115, 30.5, 45, 82, False, None),
         ("Carol, 52F - High risk", 135, 35.0, 52, 86, True, {"cost_sensitive": True}),
         ("David, 60M - Critical", 158, 38.5, 60, 94, True, None),
@@ -484,8 +522,8 @@ def run_full_pipeline(
 
         trajectory_bundle = build_mdp_followup_trajectory(
             coord,
-            pi_star,
-            T_mat,
+            bn_result,
+            user_constraints=constraints,
             has_glucose_observation=(g is not None),
             horizon=7,
         )
@@ -502,6 +540,8 @@ def run_full_pipeline(
             "representative_trajectory": trajectory,
             "trajectory_note": trajectory_bundle["note"],
             "initial_state": trajectory_bundle["initial_state"],
+            "followup_policy_context": trajectory_bundle["followup_policy_context"],
+            "policy_iterations": trajectory_bundle["policy_iterations"],
         }
 
     if verbose:
@@ -568,6 +608,7 @@ def run_full_pipeline(
         "mdp_iterations": iters,
         "gamma": GAMMA,
         "ood_mustafa": ood,
+        "mdp_reference_policy_note": "Top-level v_star/policy describe the context-free reference MDP. Patient-level follow-up trajectories are re-solved per case using upstream risk and constraint context.",
         "v_star": [round(v, 3) for v in V_star.tolist()],
         "policy": [ACTION_NAMES[p] for p in pi_star.tolist()],
         "demo_results": {
@@ -581,6 +622,8 @@ def run_full_pipeline(
                 "eu": v["coordinator"]["eu_optimal"],
                 "eu_scores": v["coordinator"]["eu_scores"],
                 "initial_state": v["initial_state"],
+                "followup_policy_context": v["followup_policy_context"],
+                "policy_iterations": v["policy_iterations"],
                 "trajectory_note": v["trajectory_note"],
                 "representative_trajectory": v["representative_trajectory"],
                 "plan_note": v["trajectory_note"],

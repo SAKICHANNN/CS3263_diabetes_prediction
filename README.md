@@ -6,7 +6,7 @@ The final reportable architecture on this branch uses:
 - `full_bn` as the primary complete-evidence diagnostic path
 - `observed_only_bn` as the fallback path when `Glucose` and `FamilyHx` are unavailable
 - an influence-diagram-style coordinator for triage action selection
-- an MDP representative follow-up trajectory generator for `MonitorHome` cases
+- an MDP representative follow-up trajectory generator for `MonitorHome` cases that is re-solved using upstream risk/context
 - a Responsible-AI fairness audit on the observed-only deployment pathway
 
 Imputation-based analyses remain in the repository only as sensitivity checks. They are
@@ -47,6 +47,7 @@ Read these first if you want the final current-state story rather than historica
 - `docs/justification.md`
 - `docs/main_to_current_net_changes.md`
 - `docs/fix_log_2026-04-11_final_submission_alignment.md`
+- `docs/fix_log_2026-04-11_layer_alignment_and_standard_semantics.md`
 - `docs/system_evolution_log_2026-04-10.md`
 
 ## Interpretation Notes
@@ -55,9 +56,10 @@ Read these first if you want the final current-state story rather than historica
 - External Mustafa validation primarily exercises the observed-only deployment pathway because `Glucose` and `FamilyHx` are unavailable there.
 - Complete-evidence reference performance is exported separately in `internal_complete_evidence_metrics` and should not be conflated with external partial-observation results.
 - Runtime classification thresholds are not a single universal hardcoded `0.40`. Each diagnostic variant uses a validation-selected threshold exported in `results.json`.
-- Top-level `fair` in `results.json` means the project's primary course-facing fairness criterion is met on the audited BRFSS age groups `Young_Mixed`, `Middle_Mixed`, and `Senior_Mixed`: mean subgroup `FNR disparity <= 0.15` plus the minimum observed-feature coverage guardrail.
+- `primary_fairness_pass` is the canonical course-facing fairness field in `results.json`. The older `fair` field is retained as a backward-compatible alias.
+- `primary_fairness_pass` means the project's audited BRFSS age-group criterion is met on `Young_Mixed`, `Middle_Mixed`, and `Senior_Mixed`: mean subgroup `FNR disparity <= 0.15` plus the minimum observed-feature coverage guardrail.
 - `additional_robustness_stress_test` is stricter than the headline fairness field. It reports supplementary parity-ratio stress testing and may fail even when top-level `fair = true`.
-- The MDP output is a representative most-likely policy trajectory for `MonitorHome` cases. It is an illustrative downstream rollout, not an individualized guaranteed care plan.
+- The MDP output is a representative most-likely policy trajectory for `MonitorHome` cases. It is re-solved per case using the upstream continuous risk estimate, route confidence, and user constraints, but it is still an illustrative downstream rollout rather than an individualized guaranteed care plan.
 
 ## Setup (Windows PowerShell)
 
