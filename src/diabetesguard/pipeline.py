@@ -246,7 +246,7 @@ def run_full_pipeline(
 
     if verbose:
         print("\n" + "-" * 65)
-        print("[Responsible AI] Fairness - FNR/FPR disparities with coverage guardrail")
+        print("[Responsible AI] Fairness - FNR/FPR parity ratios with coverage guardrail")
         print("-" * 65)
     fairness = fairness_analysis(
         bn,
@@ -260,33 +260,39 @@ def run_full_pipeline(
             print(f"  {group:<20}  FNR={vals['fnr']:.1%}  FPR={vals['fpr']:.1%}")
         if "seed_aggregation" in fairness:
             print(
-                "\n  Seed-aggregated final-audit mean disparities: "
-                f"FNR={fairness['fnr_disparity']:.1%}  FPR={fairness['fpr_disparity']:.1%}"
+                "\n  Seed-aggregated final-audit mean parity ratios: "
+                f"FNR={fairness.get('fnr_parity_ratio', 0.0):.3f}  "
+                f"FPR={fairness.get('fpr_parity_ratio', 0.0):.3f}"
             )
             primary = fairness.get("primary_fnr_assessment", {})
             print(
                 "  Primary fairness indicator "
-                f"({primary.get('metric', 'fnr_disparity')} <= {primary.get('target', 0.15):.0%} internal target): "
+                f"({primary.get('metric', 'fnr_parity_ratio')} >= {primary.get('target', 0.8):.2f} lower-band target): "
                 f"{'MEETS' if primary.get('meets_target') else 'DOES NOT MEET'}"
             )
             stress = fairness.get("additional_robustness_stress_test", {})
             print(
                 "  Additional robustness stress test "
-                "(dual FNR/FPR upper-tail guardrails + coverage): "
+                "(dual FNR/FPR lower-tail parity-ratio guardrails + coverage): "
                 f"{'PASS' if stress.get('pass') else 'FAIL'}"
             )
         else:
-            print(f"\n  Max disparities: FNR={fairness['fnr_disparity']:.1%}  FPR={fairness['fpr_disparity']:.1%}")
+            print(
+                "\n  Fairness summary: "
+                f"FNR ratio={fairness.get('fnr_parity_ratio', 0.0):.3f}  "
+                f"FPR ratio={fairness.get('fpr_parity_ratio', 0.0):.3f}  "
+                f"(gaps: FNR={fairness['fnr_disparity']:.1%}  FPR={fairness['fpr_disparity']:.1%})"
+            )
             primary = fairness.get("primary_fnr_assessment", {})
             print(
                 "  Primary fairness indicator "
-                f"({primary.get('metric', 'fnr_disparity')} <= {primary.get('target', 0.15):.0%} internal target): "
+                f"({primary.get('metric', 'fnr_parity_ratio')} >= {primary.get('target', 0.8):.2f} lower-band target): "
                 f"{'MEETS' if primary.get('meets_target') else 'DOES NOT MEET'}"
             )
             stress = fairness.get("additional_robustness_stress_test", {})
             print(
                 "  Additional robustness stress test "
-                "(dual disparity guardrails + coverage): "
+                "(dual parity-ratio guardrails + coverage): "
                 f"{'PASS' if stress.get('pass') else 'FAIL'}"
             )
         print(f"  Fairness mode: {fairness.get('fairness_mode', fairness_mode)}")
@@ -328,43 +334,66 @@ def run_full_pipeline(
             if "seed_aggregation" in fairness:
                 repeat_disp = dev_summary["per_seed_final_audit_fnr_disparity"]
                 repeat_fpr = dev_summary["per_seed_final_audit_fpr_disparity"]
+                repeat_ratio = dev_summary.get("per_seed_final_audit_fnr_parity_ratio")
+                repeat_fpr_ratio = dev_summary.get("per_seed_final_audit_fpr_parity_ratio")
                 repeat_bal = dev_summary["per_seed_final_audit_balanced_accuracy"]
                 print(
                     "  Seed summary: "
-                    f"mean FNR gap={repeat_disp['mean']:.1%}  "
-                    f"q97.5 FNR gap={repeat_disp['q975']:.1%}  "
-                    f"q97.5 FPR gap={repeat_fpr['q975']:.1%}  "
+                    f"mean FNR ratio={repeat_ratio['mean']:.3f}  "
+                    f"q02.5 FNR ratio={repeat_ratio['q025']:.3f}  "
+                    f"q02.5 FPR ratio={repeat_fpr_ratio['q025']:.3f}  "
                     f"pass rate={dev_summary['pass_rate_at_target']:.1%}  "
                     f"mean bal acc={repeat_bal['mean']:.1%}"
+                )
+                print(
+                    "  Auxiliary gap summary: "
+                    f"mean FNR gap={repeat_disp['mean']:.1%}  "
+                    f"q97.5 FNR gap={repeat_disp['q975']:.1%}  "
+                    f"q97.5 FPR gap={repeat_fpr['q975']:.1%}"
                 )
             else:
                 repeat_disp = dev_summary["per_repeat_fnr_disparity"]
                 repeat_fpr = dev_summary.get("per_repeat_fpr_disparity")
+                repeat_ratio = dev_summary.get("per_repeat_fnr_parity_ratio")
+                repeat_fpr_ratio = dev_summary.get("per_repeat_fpr_parity_ratio")
                 repeat_bal = dev_summary["per_repeat_balanced_accuracy"]
                 repeat_fpr_text = "" if repeat_fpr is None else f"q97.5 FPR gap={repeat_fpr['q975']:.1%}  "
+                repeat_fpr_ratio_text = "" if repeat_fpr_ratio is None else f"q02.5 FPR ratio={repeat_fpr_ratio['q025']:.3f}  "
                 print(
                     "  Development summary: "
+                    f"mean FNR ratio={repeat_ratio['mean']:.3f}  "
+                    f"q02.5 FNR ratio={repeat_ratio['q025']:.3f}  "
+                    f"{repeat_fpr_ratio_text}"
+                    f"mean bal acc={repeat_bal['mean']:.1%}"
+                )
+                print(
+                    "  Auxiliary gap summary: "
                     f"mean FNR gap={repeat_disp['mean']:.1%}  "
                     f"q97.5 FNR gap={repeat_disp['q975']:.1%}  "
-                    f"{repeat_fpr_text}"
-                    f"mean bal acc={repeat_bal['mean']:.1%}"
+                    f"{repeat_fpr_text}".rstrip()
                 )
         if "selection_audit_result" in fairness:
             if "summary" in fairness["selection_audit_result"]:
                 print(
-                    "  Selection audit mean gaps: "
-                    f"FNR={fairness['selection_audit_result']['fnr_disparity']:.1%}  "
-                    f"FPR={fairness['selection_audit_result'].get('fpr_disparity', 0.0):.1%}"
+                    "  Selection audit mean ratios: "
+                    f"FNR={fairness['selection_audit_result'].get('fnr_parity_ratio', 0.0):.3f}  "
+                    f"FPR={fairness['selection_audit_result'].get('fpr_parity_ratio', 0.0):.3f}"
                 )
             else:
                 print(
-                    "  Selection audit gaps: "
-                    f"FNR={fairness['selection_audit_result']['fnr_disparity']:.1%}  "
-                    f"FPR={fairness['selection_audit_result'].get('fpr_disparity', 0.0):.1%}"
+                    "  Selection audit ratios: "
+                    f"FNR={fairness['selection_audit_result'].get('fnr_parity_ratio', 0.0):.3f}  "
+                    f"FPR={fairness['selection_audit_result'].get('fpr_parity_ratio', 0.0):.3f}"
                 )
         if "statistical_inference" in fairness:
             bootstrap = fairness["statistical_inference"].get("bootstrap", {})
-            if "final_audit_mean_fnr_disparity" in bootstrap:
+            if "final_audit_mean_fnr_parity_ratio" in bootstrap:
+                ci = bootstrap["final_audit_mean_fnr_parity_ratio"]
+                fpr_ci = bootstrap.get("final_audit_mean_fpr_parity_ratio")
+                print(f"  Bootstrap CI (mean FNR ratio): {ci['ci_lower']:.3f} - {ci['ci_upper']:.3f}")
+                if fpr_ci:
+                    print(f"  Bootstrap CI (mean FPR ratio): {fpr_ci['ci_lower']:.3f} - {fpr_ci['ci_upper']:.3f}")
+            elif "final_audit_mean_fnr_disparity" in bootstrap:
                 ci = bootstrap["final_audit_mean_fnr_disparity"]
                 fpr_ci = bootstrap.get("final_audit_mean_fpr_disparity")
                 print(f"  Bootstrap CI (mean FNR gap): {ci['ci_lower']:.1%} - {ci['ci_upper']:.1%}")
