@@ -22,8 +22,8 @@ FAIRNESS_MIN_FNR_PARITY_RATIO = 0.80
 FAIRNESS_MIN_FPR_PARITY_RATIO = 0.80
 FAIRNESS_MAX_RECIPROCAL_RATIO = 1.25
 FAIRNESS_GROUP_SPECS = (
-    ("Young_Female", "Young", 0, 42),
-    ("Middle_Male", "Middle", 1, 43),
+    ("Young_Mixed", "Young", None, 42),
+    ("Middle_Mixed", "Middle", None, 43),
     ("Senior_Mixed", "Senior", None, 44),
 )
 NESTED_OBSERVED_ONLY_FAIRNESS_CONFIG = {
@@ -40,16 +40,9 @@ NESTED_OBSERVED_ONLY_FAIRNESS_CONFIG = {
     "seed_count": 10,
     "seed_step": 37,
 }
-THRESHOLD_AGGREGATION_CANDIDATES = (
-    ("mean", None),
-    ("q10", 0.10),
-    ("q25", 0.25),
-    ("median", 0.50),
-    ("q75", 0.75),
-    ("q90", 0.90),
-)
-THRESHOLD_SHRINKAGE_FACTORS = (1.0, 0.75, 0.5, 0.25)
-TARGETED_RELIEF_FACTORS = (0.75, 0.5, 0.25)
+THRESHOLD_AGGREGATION_CANDIDATES = (("mean", None),)
+THRESHOLD_SHRINKAGE_FACTORS = (1.0,)
+TARGETED_RELIEF_FACTORS = ()
 FAIRNESS_BOOTSTRAP_RESAMPLES = 2000
 FAIRNESS_PERMUTATION_DRAWS = 500
 OBSERVED_ONLY_REQUIRED_COLUMNS = ("BMI", "Age", "HighBP")
@@ -659,31 +652,63 @@ def evaluate_bn(bn, cases):
     return metrics
 
 
-def ablation_study(cases):
+def _naive_probability(glucose, bmi, age, bp, family_hx):
+    logit = -3.0
+    if glucose is not None:
+        g_bucket = 0 if glucose < 100 else (1 if glucose < 126 else (2 if glucose < 156 else 3))
+        logit += [0.0, 0.45, 1.35, 2.1][g_bucket]
+    if bmi is not None:
+        bmi_bucket = 0 if bmi < 25 else (1 if bmi < 30 else (2 if bmi < 35 else 3))
+        logit += [0.0, 0.35, 0.8, 1.1][bmi_bucket]
+    if age is not None:
+        age_bucket = 0 if age < 35 else (1 if age < 50 else (2 if age < 65 else 3))
+        logit += [0.0, 0.25, 0.55, 0.85][age_bucket]
+    if bp is not None:
+        bp_bucket = 0 if bp < 80 else (1 if bp < 90 else 2)
+        logit += [0.0, 0.15, 0.35][bp_bucket]
+    if family_hx is not None:
+        logit += 0.45 if family_hx else 0.0
+    return float(1.0 / (1.0 + math.exp(-logit)))
+
+
+def _naive_probabilities_from_cases(cases):
     naive_probs = []
     for case in cases:
         _, glucose, bmi, age, bp, family_hx, _ = case
-        logit = -3.0
-        if glucose is not None:
-            g_bucket = 0 if glucose < 100 else (1 if glucose < 126 else (2 if glucose < 156 else 3))
-            logit += [0.0, 0.45, 1.35, 2.1][g_bucket]
-        if bmi is not None:
-            bmi_bucket = 0 if bmi < 25 else (1 if bmi < 30 else (2 if bmi < 35 else 3))
-            logit += [0.0, 0.35, 0.8, 1.1][bmi_bucket]
-        if age is not None:
-            age_bucket = 0 if age < 35 else (1 if age < 50 else (2 if age < 65 else 3))
-            logit += [0.0, 0.25, 0.55, 0.85][age_bucket]
-        if bp is not None:
-            bp_bucket = 0 if bp < 80 else (1 if bp < 90 else 2)
-            logit += [0.0, 0.15, 0.35][bp_bucket]
-        if family_hx is not None:
-            logit += 0.45 if family_hx else 0.0
-        naive_probs.append(1 / (1 + math.exp(-logit)))
+        naive_probs.append(_naive_probability(glucose, bmi, age, bp, family_hx))
+    return np.asarray(naive_probs, dtype=float)
+
+
+def _select_naive_threshold(validation_cases):
+    y_true = np.array([c[6] for c in validation_cases], dtype=int)
+    y_prob = _naive_probabilities_from_cases(validation_cases)
+    unique_thresholds = sorted({round(float(v), 6) for v in y_prob})
+    candidate_thresholds = [0.5] if not unique_thresholds else unique_thresholds
+    best_threshold = float(DEFAULT_THRESHOLD_BASELINE)
+    best_objective = None
+    for threshold in candidate_thresholds:
+        preds = (y_prob >= threshold).astype(int)
+        metrics = _compute_basic_metrics(y_true, y_prob, preds)
+        balanced_acc = (float(metrics["sensitivity"]) + float(metrics["specificity"])) / 2.0
+        objective = (balanced_acc, float(metrics["accuracy"]), float(metrics["auc"]))
+        if best_objective is None or objective > best_objective:
+            best_objective = objective
+            best_threshold = float(threshold)
+    return float(best_threshold)
+
+
+def ablation_study(cases):
+    validation_cases = pima_frame_to_cases(split_pima_train_validation_holdout()["validation"], "PimaValAblation")
+    naive_threshold = _select_naive_threshold(validation_cases)
+    naive_probs = _naive_probabilities_from_cases(cases)
 
     y_true = np.array([c[6] for c in cases], dtype=int)
-    preds = (np.array(naive_probs) >= DEFAULT_THRESHOLD_BASELINE).astype(int)
-    metrics = _compute_basic_metrics(y_true, np.array(naive_probs), preds)
-    return {key: metrics[key] for key in ["accuracy", "sensitivity", "specificity", "pr_auc", "auc", "tp", "tn", "fp", "fn"]}
+    preds = (naive_probs >= naive_threshold).astype(int)
+    metrics = _compute_basic_metrics(y_true, naive_probs, preds)
+    output = {key: metrics[key] for key in ["accuracy", "sensitivity", "specificity", "pr_auc", "auc", "tp", "tn", "fp", "fn"]}
+    output["selected_threshold"] = round(float(naive_threshold), 6)
+    output["threshold_selection_policy"] = "selected_on_pima_validation_split_balanced_accuracy"
+    return output
 
 
 def _family_hx_proxy_probs(fhx_estimator, bmi, age, bp_high_flag, glucose_bucket=None):
@@ -1047,8 +1072,8 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
 
     if not os.path.exists(BRFSS_PATH):
         groups_fb = {
-            "Young_Female": [(88, 24.0, 25, 70, False, 0), (100, 27.0, 30, 72, False, 0), (130, 31.0, 28, 78, True, 1), (142, 29.0, 32, 80, False, 1)],
-            "Middle_Male": [(95, 26.0, 45, 75, False, 0), (110, 28.5, 50, 78, False, 0), (128, 32.0, 48, 85, True, 1), (148, 35.0, 52, 88, True, 1)],
+            "Young_Mixed": [(88, 24.0, 25, 70, False, 0), (100, 27.0, 30, 72, False, 0), (130, 31.0, 28, 78, True, 1), (142, 29.0, 32, 80, False, 1)],
+            "Middle_Mixed": [(95, 26.0, 45, 75, False, 0), (110, 28.5, 50, 78, False, 0), (128, 32.0, 48, 85, True, 1), (148, 35.0, 52, 88, True, 1)],
             "Senior_Mixed": [(98, 25.0, 62, 78, False, 0), (105, 27.5, 65, 82, False, 0), (122, 33.0, 67, 88, True, 1), (140, 36.0, 70, 90, True, 1)],
         }
         results = {}
@@ -1717,8 +1742,9 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
                 "summary": selection_summary,
             },
             "threshold_selection": {
-                "selection_rule": "maximise_selection_q025_composite_parity_ratio_then_q025_fnr_then_q025_fpr_then_mean_parity_ratios_then_maximise_balanced_accuracy_across_seed_aggregated_and_targeted_relief_threshold_candidates",
+                "selection_rule": "pre_specified_seed_aggregated_mean_thresholds_with_no_targeted_relief_candidate_search",
                 "selected_candidate": selected_candidate["label"],
+                "multiple_candidate_search": False,
                 "threshold_transfer_note": "These subgroup thresholds are justified only for the audited BRFSS-derived subgroup distribution. External deployment under material distribution shift should trigger recalibration or threshold re-selection.",
                 "candidate_family": [
                     {
