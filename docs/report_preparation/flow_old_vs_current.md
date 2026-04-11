@@ -14,7 +14,7 @@ Characteristics of that baseline (engineering + report narrative):
 - **MDP**: described more like **long-horizon patient action planning** rather than an explicitly scoped representative rollout.
 - **Evaluation**: **weaker separation** between internal holdout, external validation, complete-evidence reference metrics, and mixed-route honesty.
 - **Fairness (early)**: BRFSS work could include a **label-leaky simulation path** (`leakage_sim`); threshold fitting and fairness reporting were **not cleanly layered** (see evolution log).
-- **Imputation**: easier to treat as part of the **primary** missing-data story rather than sensitivity-only.
+- **Missing-data handling**: easier to narrate as one merged story instead of separating complete-evidence, observed-only, and abstention paths.
 
 ```mermaid
 flowchart TD
@@ -34,7 +34,7 @@ flowchart TD
   B --> J["Evaluation block\n(metrics on validation / mixed reporting)"]
   J --> K["Fairness block\n(early: could include leaky BRFSS simulation)"]
 
-  C -.->|optional| L["Imputation / soft missing handling\n(often central to story)"]
+  C -.->|optional| L["Older missing-data workaround path\n(often central to story)"]
   L -.-> C
 ```
 
@@ -53,7 +53,7 @@ Entry: `python -m src.diabetesguard` → `run_full_pipeline` in `pipeline.py` (d
 5. **Internal complete-evidence reference** (always `full_bn`): `evaluate_bn(complete_reference_bn, PIMA_HOLDOUT_CASES)`.
 6. **Urgency threshold selection**: `calibrate_urgency_thresholds` on holdout score–label pairs (baseline-aware repeated CV rule).
 7. **Ablation**: `ablation_study(PRIMARY_EVAL_CASES)`.
-8. **Fairness**: `fairness_analysis(...)` — primary mode `observed_only_equalized_fnr`, nested splits / selection audit / final audit / seed aggregation / uncertainty (per `evaluation.py`); imputation fairness modes optional sensitivity.
+8. **Fairness**: `fairness_analysis(...)` — primary mode `observed_only_equalized_fnr`, nested splits / selection audit / final audit / seed aggregation / uncertainty (per `evaluation.py`).
 9. **Demos**: real holdout / primary cases → per patient `infer` → `coordinator_agent` (continuous EU) → `build_mdp_followup_trajectory` (case-conditioned representative trajectory, only after `MonitorHome`).
 10. **OOD**: `evaluate_ood_mustafa` unless Mustafa is already primary validation.
 11. Assemble large **JSON export** (`write_results`).
@@ -110,7 +110,6 @@ flowchart LR
 | MDP | Long-horizon plan framing | Representative trajectory; case-conditioned VI |
 | Evaluation | Easier to mix settings | Primary vs holdout vs complete-evidence ref; coverage |
 | Fairness | Leaky path existed historically | Observed-only primary; layered audit; no public `leakage_sim` |
-| Imputation | Could anchor claims | Sensitivity / robustness; not headline fairness |
 
 ---
 

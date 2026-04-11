@@ -12,8 +12,7 @@ from sklearn.metrics import average_precision_score, brier_score_loss
 
 from .datasets import pima_frame_to_cases, split_pima_train_validation_holdout
 from .features import BRFSS_AGE_MIDPOINT, HIGHBP_TO_DIASTOLIC_PROXY, bucket_age, bucket_bmi, bucket_bp, bucket_glucose
-from .imputation import ensure_imputers_ready
-from .paths import BRFSS_PATH, IMPUTER_METRICS_PATH, MUSTAFA_PATH
+from .paths import BRFSS_PATH, MUSTAFA_PATH
 
 
 DEFAULT_THRESHOLD_BASELINE = 0.40
@@ -725,56 +724,6 @@ def ablation_study(cases):
     return output
 
 
-def _family_hx_proxy_probs(fhx_estimator, bmi, age, bp_high_flag, glucose_bucket=None):
-    if glucose_bucket is not None and hasattr(fhx_estimator, "predict_proba_given_glucose"):
-        return fhx_estimator.predict_proba_given_glucose(
-            bmi=bmi,
-            age=age,
-            bp_high_flag=bp_high_flag,
-            glucose_bucket=glucose_bucket,
-        )
-    return fhx_estimator.predict_proba(bmi=bmi, age=age, bp_high_flag=bp_high_flag)
-
-
-def _infer_with_soft_imputation(bn, base_evidence, glucose_probs, fhx_estimator, bmi, age, bp_high_flag, model_variant="full_bn"):
-    joint_terms = []
-    p_yes = 0.0
-    for g_idx in range(len(glucose_probs)):
-        fhx_probs = _family_hx_proxy_probs(fhx_estimator, bmi=bmi, age=age, bp_high_flag=bp_high_flag, glucose_bucket=g_idx)
-        for fh_idx in range(len(fhx_probs)):
-            weight = float(glucose_probs[g_idx]) * float(fhx_probs[fh_idx])
-            if weight <= 0:
-                continue
-            evidence = {**base_evidence, "Glucose": g_idx, "FamilyHx": fh_idx}
-            inferred = float(bn.infer(evidence, compute_drivers=False, model_variant=model_variant)["p_yes"])
-            joint_terms.append((weight, inferred))
-    total_weight = sum(weight for weight, _ in joint_terms)
-    if total_weight <= 0:
-        return float(bn.infer(base_evidence, compute_drivers=False, model_variant=model_variant)["p_yes"])
-    for weight, inferred in joint_terms:
-        p_yes += (weight / total_weight) * inferred
-    return float(p_yes)
-
-
-def _load_imputer_guardrails():
-    if not os.path.exists(IMPUTER_METRICS_PATH):
-        return {"warnings": []}
-    with open(IMPUTER_METRICS_PATH, "r", encoding="utf-8") as f:
-        payload = json.load(f)
-    warnings = []
-    shift = payload.get("cross_domain_shift_diagnostics", {}).get("BRFSS_2015", {})
-    if shift.get("warning"):
-        warnings.append("Cross-domain covariate shift warning is active for Pima-to-BRFSS imputation transfer.")
-    training_data = payload.get("training_data", {})
-    if not training_data.get("sex_group_available", True):
-        warnings.append("Imputer calibration is unavailable for male subgroups because the Pima training source does not provide matched sex coverage.")
-    return {
-        "warnings": warnings,
-        "cross_domain_shift": shift,
-        "reporting_guardrails": payload.get("reporting_guardrails", {}),
-    }
-
-
 def _compute_confusion_from_scores(rows, threshold):
     tp = tn = fp = fn = 0
     for prob, true in rows:
@@ -1073,13 +1022,11 @@ def _partition_scored_group_for_nested_audit(
     }
 
 
-def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=30, mi_seed=4242, include_sensitivity_modes=False):
+def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr"):
     valid_modes = {
         "observed_only",
         "observed_only_equalized_fnr",
         "marginalise",
-        "conditional_soft_impute",
-        "conditional_multiple_impute",
     }
     if primary_mode not in valid_modes:
         raise ValueError(f"Unknown fairness mode: {primary_mode}")
@@ -1149,17 +1096,6 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
     brfss = brfss[brfss.Diabetes_012 != 1].copy()
     brfss["label"] = (brfss.Diabetes_012 == 2).astype(int)
     brfss["age_group"] = pd.cut(brfss.Age, bins=[0, 4, 9, 13], labels=["Young", "Middle", "Senior"])
-    needs_imputers = primary_mode in {"conditional_soft_impute", "conditional_multiple_impute"} or bool(include_sensitivity_modes)
-    glucose_imputer = fhx_model = fhx_prior = fhx_estimator = None
-    imputer_guardrails = {}
-    if needs_imputers:
-        glucose_imputer, fhx_model, fhx_prior = ensure_imputers_ready()
-        imputer_guardrails = _load_imputer_guardrails()
-        fhx_estimator = fhx_model if fhx_model is not None else fhx_prior
-    imputer_covariates = {
-        "glucose": ["BMI", "Age", "HighBP"],
-        "family_hx_proxy": ["BMI", "Age", "HighBP"],
-    }
     scoreability_by_group = {}
     for group_name, age_val, sex_val, _ in FAIRNESS_GROUP_SPECS:
         mask = brfss.age_group == age_val
@@ -1206,7 +1142,7 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
     def _attach_sample_metadata(result, calibration_mode):
         return {**result, "overall_metadata": _balanced_sample_metadata(calibration_mode)}
 
-    def _score_row(row, mode, draw_rng=None):
+    def _score_row(row, mode):
         age_num = BRFSS_AGE_MIDPOINT.get(int(row.Age), 50)
         bp_val = float(HIGHBP_TO_DIASTOLIC_PROXY[int(row.HighBP)])
         bmi_val = float(row.BMI)
@@ -1216,111 +1152,17 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
             return float(bn.infer(base_evidence, compute_drivers=False, model_variant="observed_only_bn")["p_yes"])
         if mode == "marginalise":
             return float(bn.infer(base_evidence, compute_drivers=False, model_variant="full_bn")["p_yes"])
-        if mode == "conditional_soft_impute":
-            glucose_probs = glucose_imputer.predict_proba(bmi=bmi_val, age=age_num, bp_high_flag=int(row.HighBP))
-            return _infer_with_soft_imputation(
-                bn,
-                base_evidence,
-                glucose_probs,
-                fhx_estimator,
-                bmi=bmi_val,
-                age=age_num,
-                bp_high_flag=int(row.HighBP),
-                model_variant="full_bn",
-            )
-        if mode == "conditional_multiple_impute":
-            glucose_probs = glucose_imputer.predict_proba(bmi=bmi_val, age=age_num, bp_high_flag=int(row.HighBP))
-            g_idx = int(draw_rng.choice(np.arange(len(glucose_probs)), p=glucose_probs))
-            fhx_probs = _family_hx_proxy_probs(fhx_estimator, bmi=bmi_val, age=age_num, bp_high_flag=int(row.HighBP), glucose_bucket=g_idx)
-            fh_idx = int(draw_rng.choice([0, 1], p=fhx_probs))
-            evidence = {**base_evidence, "Glucose": g_idx, "FamilyHx": fh_idx}
-            return float(bn.infer(evidence, compute_drivers=False, model_variant="full_bn")["p_yes"])
         raise ValueError(f"Unsupported fairness scoring mode: {mode}")
 
-    def _score_groups(group_frames, mode, draw_rng=None):
+    def _score_groups(group_frames, mode):
         scored_groups = {}
         for group_name, grp in group_frames.items():
-            scored_groups[group_name] = [(_score_row(row, mode, draw_rng=draw_rng), int(row.label)) for _, row in grp.iterrows()]
+            scored_groups[group_name] = [(_score_row(row, mode), int(row.label)) for _, row in grp.iterrows()]
         return scored_groups
 
-    def _eval_mode(mode, thresholds, calibration_mode, draw_rng=None):
-        scored_groups = _score_groups(subgroup_report_data, mode, draw_rng=draw_rng)
+    def _eval_mode(mode, thresholds, calibration_mode):
+        scored_groups = _score_groups(subgroup_report_data, mode)
         return _attach_sample_metadata(_evaluate_scored_groups(scored_groups, thresholds), calibration_mode=calibration_mode)
-
-    def _pool_mi_draws(draw_mode_results, draw_seeds):
-        group_names = list(draw_mode_results[0]["groups"].keys())
-        pooled_groups = {}
-        group_intervals = {}
-        for group in group_names:
-            tp_vals = [d["groups"][group]["tp"] for d in draw_mode_results]
-            tn_vals = [d["groups"][group]["tn"] for d in draw_mode_results]
-            fp_vals = [d["groups"][group]["fp"] for d in draw_mode_results]
-            fn_vals = [d["groups"][group]["fn"] for d in draw_mode_results]
-            fnr_vals = [d["groups"][group]["fnr"] for d in draw_mode_results]
-            fpr_vals = [d["groups"][group]["fpr"] for d in draw_mode_results]
-            n_vals = [d["groups"][group]["n"] for d in draw_mode_results]
-            pooled_groups[group] = {
-                "tp": round(float(np.mean(tp_vals)), 3),
-                "tn": round(float(np.mean(tn_vals)), 3),
-                "fp": round(float(np.mean(fp_vals)), 3),
-                "fn": round(float(np.mean(fn_vals)), 3),
-                "fnr": round(float(np.mean(fnr_vals)), 4),
-                "fpr": round(float(np.mean(fpr_vals)), 4),
-                "n": int(round(float(np.mean(n_vals)))),
-            }
-            group_intervals[group] = {"fnr": _summary_stats(fnr_vals), "fpr": _summary_stats(fpr_vals)}
-
-        disparity_vals = [d["fnr_disparity"] for d in draw_mode_results]
-        fpr_disparity_vals = [d["fpr_disparity"] for d in draw_mode_results]
-        fnr_ratio_vals = [d["fnr_parity_ratio"] for d in draw_mode_results]
-        fpr_ratio_vals = [d["fpr_parity_ratio"] for d in draw_mode_results]
-        disparity_summary = _summary_stats(disparity_vals)
-        fpr_disparity_summary = _summary_stats(fpr_disparity_vals)
-        fnr_ratio_summary = _summary_stats(fnr_ratio_vals)
-        fpr_ratio_summary = _summary_stats(fpr_ratio_vals)
-        pooled = _attach_sample_metadata(
-            {
-                "groups": pooled_groups,
-                "fnr_disparity": disparity_summary["mean"],
-                "fpr_disparity": fpr_disparity_summary["mean"],
-                "fnr_parity_ratio": fnr_ratio_summary["mean"],
-                "fpr_parity_ratio": fpr_ratio_summary["mean"],
-                "fnr_reciprocal_ratio": round(float(_reciprocal_ratio(fnr_ratio_summary["mean"])), 4),
-                "fpr_reciprocal_ratio": round(float(_reciprocal_ratio(fpr_ratio_summary["mean"])), 4),
-                "fair": fnr_ratio_summary["mean"] >= FAIRNESS_MIN_FNR_PARITY_RATIO and fpr_ratio_summary["mean"] >= FAIRNESS_MIN_FPR_PARITY_RATIO,
-                "source": "BRFSS_2015",
-                "overall": {
-                    "accuracy": round(float(np.mean([d["overall"]["accuracy"] for d in draw_mode_results])), 4),
-                    "sensitivity": round(float(np.mean([d["overall"]["sensitivity"] for d in draw_mode_results])), 4),
-                    "specificity": round(float(np.mean([d["overall"]["specificity"] for d in draw_mode_results])), 4),
-                    "balanced_accuracy": round(float(np.mean([d["overall"]["balanced_accuracy"] for d in draw_mode_results])), 4),
-                },
-                "mi_config": {
-                    "m_draws": int(len(draw_mode_results)),
-                    "base_seed": int(mi_seed),
-                    "seed_strategy": "base_seed_plus_draw_index",
-                    "imputer_covariates": imputer_covariates,
-                    "fhx_estimator": "logistic_proxy_model" if fhx_model is not None else "fallback_prior",
-                },
-                "mi_summary": {
-                    "fnr_disparity": disparity_summary,
-                    "fpr_disparity": fpr_disparity_summary,
-                    "fnr_parity_ratio": fnr_ratio_summary,
-                    "fpr_parity_ratio": fpr_ratio_summary,
-                    "groups": group_intervals,
-                },
-                "mi_intervals": {
-                    "fnr_disparity": disparity_summary,
-                    "fpr_disparity": fpr_disparity_summary,
-                    "fnr_parity_ratio": fnr_ratio_summary,
-                    "fpr_parity_ratio": fpr_ratio_summary,
-                    "groups": group_intervals,
-                },
-                "mi_draws_meta": {"draw_count": int(len(draw_mode_results)), "draw_seeds": [int(seed) for seed in draw_seeds]},
-            },
-            calibration_mode="not_applicable_multiple_imputation",
-        )
-        return pooled
 
     def _evaluate_repeated_observed_only_equalized_fnr_development(base_seed=None):
         cfg = NESTED_OBSERVED_ONLY_FAIRNESS_CONFIG
@@ -1944,51 +1786,12 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
         "observed_only_equalized_fnr_single_split": observed_eo_single_split_mode,
         "marginalise": marginalise_mode,
     }
-    if needs_imputers:
-        soft_mode = _eval_mode("conditional_soft_impute", full_threshold, "pima_validation_selected_global_threshold")
-        soft_mode["global_threshold"] = round(float(full_threshold), 6)
-        soft_mode["model_variant"] = "full_bn"
-        soft_mode["imputer_covariates"] = imputer_covariates
-        soft_mode["proxy_handling"] = {
-            "family_hx_target": "FamilyHxProxy",
-            "family_hx_dependency_model": "P(FamilyHxProxy|GlucoseBucket,BMI bucket,Age bucket,BPHigh)",
-            "proxy_uncertainty_policy": "shrink_to_train_prior_plus_ood_guard",
-        }
-        soft_mode["warnings"] = list(imputer_guardrails.get("warnings", []))
-        soft_mode["cross_domain_shift"] = imputer_guardrails.get("cross_domain_shift", {})
-        soft_mode["reporting_guardrails"] = imputer_guardrails.get("reporting_guardrails", {})
-        mi_draws = max(int(mi_draws), 1)
-        mi_draw_results = []
-        mi_draw_seeds = []
-        for draw_idx in range(mi_draws):
-            draw_seed = int(mi_seed) + draw_idx
-            draw_rng = np.random.default_rng(draw_seed)
-            mi_draw_results.append(_eval_mode("conditional_multiple_impute", full_threshold, "not_applicable_multiple_imputation", draw_rng=draw_rng))
-            mi_draw_seeds.append(draw_seed)
-        mi_mode = _pool_mi_draws(mi_draw_results, mi_draw_seeds)
-        mi_mode["global_threshold"] = round(float(full_threshold), 6)
-        mi_mode["model_variant"] = "full_bn"
-        mi_mode["imputer_covariates"] = imputer_covariates
-        mi_mode["proxy_handling"] = {
-            "family_hx_target": "FamilyHxProxy",
-            "family_hx_dependency_model": "P(FamilyHxProxy|GlucoseBucket,BMI bucket,Age bucket,BPHigh)",
-            "proxy_uncertainty_policy": "shrink_to_train_prior_plus_ood_guard",
-        }
-        mi_mode["warnings"] = list(imputer_guardrails.get("warnings", []))
-        mi_mode["cross_domain_shift"] = imputer_guardrails.get("cross_domain_shift", {})
-        mi_mode["reporting_guardrails"] = imputer_guardrails.get("reporting_guardrails", {})
-        all_modes["conditional_soft_impute"] = soft_mode
-        all_modes["conditional_multiple_impute"] = mi_mode
     all_modes["observed_only"]["valid_for_reporting"] = True
     all_modes["observed_only_equalized_fnr"]["valid_for_reporting"] = True
     all_modes["observed_only_equalized_fnr_single_seed_nested"]["valid_for_reporting"] = False
     all_modes["observed_only_equalized_fnr_repeated_dev"]["valid_for_reporting"] = False
     all_modes["observed_only_equalized_fnr_single_split"]["valid_for_reporting"] = False
     all_modes["marginalise"]["valid_for_reporting"] = True
-    if "conditional_soft_impute" in all_modes:
-        all_modes["conditional_soft_impute"]["valid_for_reporting"] = False
-    if "conditional_multiple_impute" in all_modes:
-        all_modes["conditional_multiple_impute"]["valid_for_reporting"] = False
 
     guarded_modes = {
         mode_name: _apply_coverage_guardrail(mode_result, deployment_missingness_audit)
@@ -2002,7 +1805,6 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
     return {
         **primary,
         "fairness_mode": primary_mode,
-        "imputer_covariates": imputer_covariates,
         "mode_comparison": guarded_modes,
         "deployment_missingness_audit": deployment_missingness_audit,
     }

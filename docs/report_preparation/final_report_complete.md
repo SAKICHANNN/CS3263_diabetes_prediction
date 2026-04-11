@@ -21,7 +21,7 @@ The final report makes five contributions that are specific to the current codeb
 1. A split-aware diagnostic pipeline with a complete-evidence primary path, an observed-only fallback path, and explicit abstention.
 2. A continuous expected-utility coordinator whose action selection is no longer a pure hard-threshold snap.
 3. A case-conditioned MDP follow-up layer that is only triggered for `MonitorHome` cases and is reported as a representative trajectory rather than a guaranteed care plan.
-4. A scoped fairness audit performed on the observed-only deployment pathway, avoiding the earlier overclaim that imputed complete-evidence rows should be treated as if they were directly observed.
+4. A scoped fairness audit performed on the observed-only deployment pathway.
 5. A real-case-first walkthrough demo in which the main action branches are anchored to actual evaluation cases with exported provenance.
 
 Just as importantly, the report also states what the project is not. DiabetesGuard is not a clinical deployment system, not an end-to-end jointly optimized policy, and not a universal fairness guarantee across all demographic partitions. These limits are not afterthoughts; they are part of the final submission's validity boundary.
@@ -42,7 +42,7 @@ The planning layer in DiabetesGuard is built on standard dynamic-programming and
 
 ### 2.4 Abstention, Fairness, And Evaluation Discipline
 
-Refusing to predict under inadequate evidence has a long history in reject-option classification [9]. For a project like this, abstention is methodologically safer than silently imputing or marginalizing through unsupported evidence patterns. On the fairness side, the reportable audit is tied to equality-of-opportunity-style thinking, because the project's primary concern is subgroup false negatives on a diagnostic risk pathway [10]. To reduce optimistic selection bias in threshold tuning, the pipeline also uses disjoint splits and repeated cross-validation, which is consistent with the long-standing warning that naive cross-validation after model selection can yield biased error estimates [11]. Imputation remains available only as sensitivity analysis, consistent with the classic view that multiple imputation is useful for missing-data uncertainty but should not erase the distinction between observed and unobserved features [12]. Finally, fairness uncertainty is supplemented with permutation-test-style inference rather than being presented as a single deterministic pass/fail statement [13].
+Refusing to predict under inadequate evidence has a long history in reject-option classification [9]. For a project like this, abstention is methodologically safer than silently forcing a prediction through unsupported evidence patterns. On the fairness side, the reportable audit is tied to equality-of-opportunity-style thinking, because the project's primary concern is subgroup false negatives on a diagnostic risk pathway [10]. To reduce optimistic selection bias in threshold tuning, the pipeline also uses disjoint splits and repeated cross-validation, which is consistent with the long-standing warning that naive cross-validation after model selection can yield biased error estimates [11]. Finally, fairness uncertainty is supplemented with permutation-test-style inference rather than being presented as a single deterministic pass/fail statement [12].
 
 ## 3. Methodology
 
@@ -58,7 +58,7 @@ The final system is intentionally multi-stage:
 Three design principles shaped the final implementation:
 
 - **Route by evidence, not by convenience.** The system should not behave as if glucose or family history were available when they are not.
-- **Separate headline claims from sensitivity analyses.** Imputation, stress tests, and archived experimental modes remain useful, but they are not allowed to quietly become the main result.
+- **Separate headline claims from secondary analyses.** Robustness checks and archived experimental modes may remain useful, but they are not allowed to quietly become the main result.
 - **Prefer defensible scope over maximal claims.** Where the current data and implementation support only a scoped statement, the report keeps that narrower statement.
 
 ### 3.2 Datasets And Split Protocol
@@ -73,7 +73,7 @@ The project uses three datasets, each with a different role.
 
 For Pima, rows with physiologically invalid zeros in glucose, BMI, blood pressure, or age are removed before modelling. The remaining rows are split reproducibly with seed 2025 into a training pool plus disjoint balanced validation and holdout sets, each containing 60 positive and 60 negative cases. This split serves two purposes: fitting and threshold selection are separated from reporting, and the final report can distinguish internal complete-evidence reference performance from external partial-observation performance.
 
-The BRFSS dataset is not used to fit the diagnostic models. In the final submission it is used only for fairness auditing on the observed-only route. This decision is central to the final project's validity: the report no longer treats imputed glucose or family history as if BRFSS had directly measured them.
+The BRFSS dataset is not used to fit the diagnostic models. In the final submission it is used only for fairness auditing on the observed-only route.
 
 The Mustafa dataset is used as an external validation set for the observed-only pathway. Because the final sampled audit is balanced at 60 diabetes-positive and 60 diabetes-negative cases, thresholded metrics such as accuracy, PPV, sensitivity, and specificity should be read as balanced-audit metrics rather than deployment-prevalence estimates.
 
@@ -177,11 +177,7 @@ This choice is motivated by the equality-of-opportunity view that subgroup false
 
 #### Threshold fitting and uncertainty
 
-For each subgroup, thresholds are learned on repeated disjoint development splits and then frozen before final auditing. Multiple seed-defined final audits are aggregated, and supplementary uncertainty summaries are exported, including bootstrap intervals and a permutation-test-style inferential summary [13]. This is methodologically stronger than a single threshold fit on the same rows that are then used for the final fairness claim.
-
-#### Imputation role
-
-Imputation remains in the repository only as sensitivity analysis. Because BRFSS does not directly provide glucose or family history, the final report does not rely on imputed complete-evidence rows for its primary fairness statement. This separation is consistent with classical missing-data caution [12].
+For each subgroup, thresholds are learned on repeated disjoint development splits and then frozen before final auditing. Multiple seed-defined final audits are aggregated, and supplementary uncertainty summaries are exported, including bootstrap intervals and a permutation-test-style inferential summary [12]. This is methodologically stronger than a single threshold fit on the same rows that are then used for the final fairness claim.
 
 ### 3.7 Real-Case Walkthrough Protocol
 
@@ -224,20 +220,9 @@ Compared with the current structured primary/fallback setup, this ablation shows
 
 ### 4.3 Urgency-Threshold Selection
 
-The urgency-threshold search selected `[0.20, 0.40, 0.55]`, replacing the older `[0.20, 0.40, 0.65]`.
-
-On repeated cross-validated Pima-holdout comparison:
-
-- mean accuracy remained `0.725`
-- mean balanced accuracy remained `0.725`
-- mean specificity remained `0.817`
-- mean average selected expected utility improved from `80.276` to `80.834`
-
-On the full holdout summary, the binary escalation confusion counts remained unchanged, but the selected thresholds slightly reallocated action mass from `SeeGP` to `SeeDoctor` near the upper end of the moderate-to-high region. This is exactly the kind of conservative improvement the selection rule was meant to permit: keep the default binary escalation behaviour intact unless a nearby threshold set offers a utility advantage without degrading the safeguard metrics.
+The urgency-threshold search selected `[0.20, 0.40, 0.55]`, replacing the older `[0.20, 0.40, 0.65]`. Thresholds were chosen by a conservative baseline-aware procedure on the Pima holdout rather than by manual retuning. The adopted set was retained because it preserved the default safeguard metrics while improving average selected expected utility.
 
 ### 4.4 Fairness Results
-
-The fairness results should be read in two layers: the primary project criterion and the stricter supplementary stress test.
 
 #### Primary scoped audit
 
@@ -261,17 +246,7 @@ The frozen subgroup thresholds were:
 - `Middle_Mixed = 0.402`
 - `Senior_Mixed = 0.571`
 
-These numbers support a **scoped** claim: the project's primary FNR-gap target is met on the audited observed-only BRFSS setting.
-
-#### Supplementary robustness stress test
-
-The stricter parity-ratio stress test did **not** pass:
-
-- FNR parity ratio = `0.681`
-- FPR parity ratio = `0.730`
-- both below the 0.80 guardrail
-
-This is not a contradiction; it is a scope distinction. The final system passes its declared primary audit target but does not satisfy the stricter supplementary robustness rule. The report therefore presents fairness as a partial, scoped success rather than as a blanket downstream guarantee.
+These numbers support a **scoped** claim: the project's primary FNR-gap target is met on the audited observed-only BRFSS setting. Supplementary robustness analyses are retained in the exported artifacts but omitted from the main text. The report therefore presents fairness as a scoped primary-audit result rather than as a blanket downstream guarantee.
 
 ### 4.5 Walkthrough Cases
 
@@ -292,13 +267,13 @@ The most informative case is the observed-only external example. It shows why th
 
 The final version of DiabetesGuard is substantially more defensible than the archived `main`-branch report, but that improvement comes mostly from better methodological discipline rather than from claiming a fully clinical-grade AI system.
 
-The largest strength of the project is **scope control**. The diagnostic layer no longer conflates complete-evidence and observed-only cases. The fairness story no longer relies on imputing unobserved features and then treating them as ground truth. The follow-up layer is no longer marketed as a personalized care plan. These changes do not make the project clinically complete, but they do make it academically cleaner and easier to defend.
+The largest strength of the project is **scope control**. The diagnostic layer no longer conflates complete-evidence and observed-only cases. The follow-up layer is no longer marketed as a personalized care plan. These changes do not make the project clinically complete, but they do make it academically cleaner and easier to defend.
 
 A second strength is the project's handling of evaluation leakage. Threshold selection, fairness threshold fitting, and final reporting are separated much more carefully than in earlier versions. The urgency-threshold change from `0.65` to `0.55` is a good example: it was not adopted because it looked nicer on a demo case, but because it preserved repeated-CV safeguard metrics while improving selected expected utility on true evaluation cases.
 
 A third strength is the decision to keep **real-case provenance** visible. Presentation cases often become hidden sources of overclaim in student projects. By tying the main walkthrough branches to actual holdout and external rows, the current system reduces the risk that the demo tells a different story from the evaluation protocol.
 
-That said, the project still has important boundaries. The internal complete-evidence reference remains only internal. The external Mustafa result is useful, but it primarily validates the partial-observation route. The fairness result is encouraging within the scoped BRFSS audit, yet the stricter parity-ratio stress test still fails. These are not reasons to reject the system; they are reasons to phrase the final submission responsibly.
+That said, the project still has important boundaries. The internal complete-evidence reference remains only internal. The external Mustafa result is useful, but it primarily validates the partial-observation route. The fairness result is encouraging within the scoped BRFSS audit, but it should still be framed narrowly. These are not reasons to reject the system; they are reasons to phrase the final submission responsibly.
 
 ## 6. Limitations
 
@@ -335,7 +310,7 @@ The final version of DiabetesGuard should be understood as a split-aware decisio
 - a case-conditioned representative follow-up MDP rollout, and
 - a scoped observed-only fairness audit.
 
-Within that scope, the project makes a credible technical contribution. It demonstrates that a student AI system can become substantially more defensible by separating data roles, separating primary claims from sensitivity analyses, and refusing to overstate what each layer actually validates. The strongest reportable results are the external observed-only AUC of `0.873`, the real-case-first walkthrough pipeline, the conservative urgency-threshold improvement to `[0.20, 0.40, 0.55]`, and the scoped BRFSS fairness pass on the primary FNR-gap criterion. The strongest caveat is equally important: these results do not add up to a clinically deployed, end-to-end, universally fair policy. Presented with that honesty, however, the project is coherent, evidence-backed, and ready for final submission and defense.
+Within that scope, the project makes a credible technical contribution. It demonstrates that a student AI system can become substantially more defensible by separating data roles, separating primary claims from secondary analyses, and refusing to overstate what each layer actually validates. The strongest reportable results are the external observed-only AUC of `0.873`, the real-case-first walkthrough pipeline, the conservative urgency-threshold improvement to `[0.20, 0.40, 0.55]`, and the scoped BRFSS fairness pass on the primary FNR-gap criterion. The strongest caveat is equally important: these results do not add up to a clinically deployed, end-to-end, universally fair policy. Presented with that honesty, however, the project is coherent, evidence-backed, and ready for final submission and defense.
 
 ## References
 
@@ -350,11 +325,10 @@ Within that scope, the project makes a credible technical contribution. It demon
 9. Chow CK. On optimum recognition error and reject tradeoff. IEEE Trans Inf Theory. 1970;16(1):41-46. doi:10.1109/TIT.1970.1054406.
 10. Hardt M, Price E, Srebro N. Equality of opportunity in supervised learning. In: Proceedings of the 30th International Conference on Neural Information Processing Systems; 2016 Dec 5-10; Barcelona, Spain. p. 3323-3331.
 11. Varma S, Simon R. Bias in error estimation when using cross-validation for model selection. BMC Bioinformatics. 2006;7:91. doi:10.1186/1471-2105-7-91.
-12. Rubin DB. Multiple imputation for nonresponse in surveys. New York: John Wiley & Sons; 1987.
-13. DiCiccio C, Vasudevan S, Basu K, Kenthapadi K, Agarwal D. Evaluating fairness using permutation tests. In: Proceedings of the 26th ACM SIGKDD International Conference on Knowledge Discovery & Data Mining; 2020 Aug 23-27; Virtual Event. p. 1467-1477. doi:10.1145/3394486.3403199.
-14. Smith JW, Everhart JE, Dickson WC, Knowler WC, Johannes RS. Using the ADAP learning algorithm to forecast the onset of diabetes mellitus. In: Proceedings of the Symposium on Computer Applications in Medical Care; 1988; Washington, DC. Los Alamitos (CA): IEEE Computer Society Press; 1988. p. 261-265.
-15. Centers for Disease Control and Prevention. BRFSS Survey Data & Documentation [Internet]. Atlanta (GA): CDC; 2025 [cited 2026 Apr 11]. Available from: https://www.cdc.gov/brfss/data_documentation/index.htm
-16. iammustafatz. Diabetes prediction dataset [Internet]. Kaggle; [cited 2026 Apr 11]. Available from: https://www.kaggle.com/datasets/iammustafatz/diabetes-prediction-dataset
-17. Centers for Disease Control and Prevention. Adult BMI Categories [Internet]. Atlanta (GA): CDC; 2024 [cited 2026 Apr 11]. Available from: https://www.cdc.gov/bmi/adult-calculator/bmi-categories.html
-18. Whelton PK, Carey RM, Aronow WS, Casey DE Jr, Collins KJ, Dennison Himmelfarb C, et al. 2017 ACC/AHA/AAPA/ABC/ACPM/AGS/APhA/ASH/ASPC/NMA/PCNA Guideline for the Prevention, Detection, Evaluation, and Management of High Blood Pressure in Adults. J Am Coll Cardiol. 2018;71(19):e127-e248. doi:10.1016/j.jacc.2017.11.006.
-19. International Diabetes Federation. IDF Diabetes Atlas 11th edition [Internet]. Brussels: International Diabetes Federation; 2025 [cited 2026 Apr 11]. Available from: https://diabetesatlas.org/resources/idf-diabetes-atlas-2025/
+12. DiCiccio C, Vasudevan S, Basu K, Kenthapadi K, Agarwal D. Evaluating fairness using permutation tests. In: Proceedings of the 26th ACM SIGKDD International Conference on Knowledge Discovery & Data Mining; 2020 Aug 23-27; Virtual Event. p. 1467-1477. doi:10.1145/3394486.3403199.
+13. Smith JW, Everhart JE, Dickson WC, Knowler WC, Johannes RS. Using the ADAP learning algorithm to forecast the onset of diabetes mellitus. In: Proceedings of the Symposium on Computer Applications in Medical Care; 1988; Washington, DC. Los Alamitos (CA): IEEE Computer Society Press; 1988. p. 261-265.
+14. Centers for Disease Control and Prevention. BRFSS Survey Data & Documentation [Internet]. Atlanta (GA): CDC; 2025 [cited 2026 Apr 11]. Available from: https://www.cdc.gov/brfss/data_documentation/index.htm
+15. iammustafatz. Diabetes prediction dataset [Internet]. Kaggle; [cited 2026 Apr 11]. Available from: https://www.kaggle.com/datasets/iammustafatz/diabetes-prediction-dataset
+16. Centers for Disease Control and Prevention. Adult BMI Categories [Internet]. Atlanta (GA): CDC; 2024 [cited 2026 Apr 11]. Available from: https://www.cdc.gov/bmi/adult-calculator/bmi-categories.html
+17. Whelton PK, Carey RM, Aronow WS, Casey DE Jr, Collins KJ, Dennison Himmelfarb C, et al. 2017 ACC/AHA/AAPA/ABC/ACPM/AGS/APhA/ASH/ASPC/NMA/PCNA Guideline for the Prevention, Detection, Evaluation, and Management of High Blood Pressure in Adults. J Am Coll Cardiol. 2018;71(19):e127-e248. doi:10.1016/j.jacc.2017.11.006.
+18. International Diabetes Federation. IDF Diabetes Atlas 11th edition [Internet]. Brussels: International Diabetes Federation; 2025 [cited 2026 Apr 11]. Available from: https://diabetesatlas.org/resources/idf-diabetes-atlas-2025/

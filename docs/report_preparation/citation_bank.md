@@ -15,7 +15,6 @@ This file records the main citation choices behind the final report rewrite. It 
 | Abstention / reject option | original reject-option reference | Chow CK. On optimum recognition error and reject tradeoff. *IEEE Trans Inf Theory*. 1970;16(1):41-46. doi:10.1109/TIT.1970.1054406. |
 | Equality-of-opportunity fairness | original fairness criterion used for headline framing | Hardt M, Price E, Srebro N. Equality of opportunity in supervised learning. In: *Proceedings of the 30th International Conference on Neural Information Processing Systems*; 2016. p. 3323-3331. |
 | Split-aware model selection caution | why repeated/disjoint threshold selection is emphasized | Varma S, Simon R. Bias in error estimation when using cross-validation for model selection. *BMC Bioinformatics*. 2006;7:91. doi:10.1186/1471-2105-7-91. |
-| Multiple imputation sensitivity framing | why imputation is kept secondary | Rubin DB. *Multiple imputation for nonresponse in surveys*. New York: John Wiley & Sons; 1987. |
 | Fairness permutation testing | supplementary inferential layer for fairness | DiCiccio C, Vasudevan S, Basu K, Kenthapadi K, Agarwal D. Evaluating fairness using permutation tests. In: *Proceedings of the 26th ACM SIGKDD International Conference on Knowledge Discovery & Data Mining*; 2020. p. 1467-1477. doi:10.1145/3394486.3403199. |
 
 ## Clinical Threshold And Screening Sources

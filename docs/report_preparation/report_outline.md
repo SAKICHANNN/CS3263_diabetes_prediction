@@ -36,7 +36,7 @@ Superseded in full by `docs/report_preparation/final_report_complete.md`. This o
 
 - split-aware methodology
 - explicit abstention instead of forced diagnosis
-- observed-only fairness audit rather than imputation-first fairness claim
+- observed-only fairness audit as the main claim
 - representative follow-up trajectory wording rather than care-plan overclaim
 
 ## 6. Required Caveats

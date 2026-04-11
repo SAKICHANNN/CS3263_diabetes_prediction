@@ -301,10 +301,7 @@ def build_mdp_followup_plan(coord, bn_result, user_constraints=None, has_glucose
 def run_full_pipeline(
     verbose=True,
     fairness_mode="observed_only_equalized_fnr",
-    mi_draws=30,
-    mi_seed=4242,
     risk_model="auto",
-    include_sensitivity_modes=False,
 ):
     if risk_model not in SUPPORTED_RISK_MODELS:
         raise ValueError(f"Unsupported risk model: {risk_model}")
@@ -517,9 +514,6 @@ def run_full_pipeline(
     fairness = fairness_analysis(
         bn,
         primary_mode=fairness_mode,
-        mi_draws=mi_draws,
-        mi_seed=mi_seed,
-        include_sensitivity_modes=include_sensitivity_modes,
     )
     if verbose:
         for group, vals in fairness["groups"].items():
@@ -677,10 +671,6 @@ def run_full_pipeline(
                 f"{worst['seed']}  composite={worst['composite_disparity']:.1%}  "
                 f"max FNR group={worst['max_fnr_group']}  max FPR group={worst['max_fpr_group']}"
             )
-        if "mi_summary" in fairness:
-            dsum = fairness["mi_summary"]["fnr_disparity"]
-            print(f"  MI disparity interval (2.5%-97.5%): {dsum['q025']:.1%} - {dsum['q975']:.1%}")
-
     if verbose:
         print("\n" + "-" * 65)
         print("[Demo] Patient Pipeline Walkthroughs")

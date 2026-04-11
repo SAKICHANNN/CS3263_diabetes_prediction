@@ -9,9 +9,6 @@ The final reportable architecture on this branch uses:
 - an MDP representative follow-up trajectory generator for `MonitorHome` cases that is re-solved using upstream risk/context
 - a Responsible-AI fairness audit on the observed-only deployment pathway
 
-Imputation-based analyses remain in the repository only as sensitivity checks. They are
-not the main reportable fairness or deployment path.
-
 ## Project Structure
 
 - `src/diabetesguard/`
@@ -21,7 +18,6 @@ not the main reportable fairness or deployment path.
   - `coordinator.py`: urgency mapping and expected-utility triage logic
   - `mdp.py`: MDP transitions, value iteration, and representative trajectory extraction
   - `evaluation.py`: validation, fairness, and robustness audit utilities
-  - `imputation.py`: non-leaky sensitivity-only imputation artifacts
   - `pipeline.py`: end-to-end orchestration and export
   - `__main__.py`: CLI entrypoint
 - `data/raw/`
@@ -112,18 +108,6 @@ Run with the default reportable fairness mode explicitly:
 .\.venv\Scripts\python.exe -m src.diabetesguard --fairness-mode observed_only_equalized_fnr
 ```
 
-Include sensitivity-only fairness modes in the exported comparison block:
-
-```powershell
-.\.venv\Scripts\python.exe -m src.diabetesguard --include-sensitivity-modes
-```
-
-Train non-leaky imputer artifacts only:
-
-```powershell
-.\.venv\Scripts\python.exe -m src.diabetesguard --train-imputers
-```
-
 ## Fairness Scope
 
 The default fairness mode on this branch is `observed_only_equalized_fnr`.
@@ -135,8 +119,6 @@ This mode:
 - fits group-specific thresholds on repeated disjoint development splits
 - optionally checks policy choice on a separate selection audit
 - reports the final project claim on untouched final-audit splits with uncertainty metadata
-
-Imputation-based fairness modes remain available only as robustness/sensitivity analyses.
 
 ## Refactor Note
 

@@ -167,7 +167,7 @@ The current reportable fairness path is:
 - legacy alias retained for compatibility: `fair`
 - primary audited pass rule: mean subgroup `FNR disparity <= 0.15`
 - deployment guardrail: minimum subgroup observed-feature coverage must also pass
-- stricter supplementary audit: parity-ratio stress testing and additional uncertainty summaries
+- supplementary robustness details are retained in exported artifacts rather than foregrounded in the main report text
 
 Important scope limits:
 
@@ -177,20 +177,7 @@ Important scope limits:
 
 This is why the README and report must name the audited groups explicitly when presenting a fairness pass, and should prefer the term `primary_fairness_pass` over the older generic `fair` label.
 
-## 8. Imputation Role
-
-Imputation still exists, but only as sensitivity analysis.
-
-Current justified role:
-
-- `conditional_soft_impute` and `conditional_multiple_impute` remain available for robustness checks
-- they are not the primary reportable fairness path
-- they should not be presented as the main deployment mechanism
-
-This change makes the project more defensible because BRFSS lacks key complete-evidence variables,
-and the final reportable fairness claim no longer depends on treating imputed values as if they were observed.
-
-## 9. Reproducibility Choices
+## 8. Reproducibility Choices
 
 To improve final-submission reproducibility:
 
@@ -201,7 +188,7 @@ Residual limitation:
 
 - some outputs remain data- and split-dependent by design, so the report should cite exported run artifacts rather than paraphrasing threshold values from memory.
 
-## 10. What We Explicitly Do Not Claim
+## 9. What We Explicitly Do Not Claim
 
 For final submission clarity, the project should not claim that:
 

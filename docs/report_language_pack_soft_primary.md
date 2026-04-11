@@ -1,12 +1,10 @@
-# Report Language Pack (Observed-Only Primary, Imputation Sensitivity)
+# Report Language Pack (Observed-Only Primary)
 
 ## Method Summary (Main Text)
 
 Because BRFSS does not provide fasting glucose or true family-history labels, the final
-reportable fairness audit is no longer built on an imputation-first pathway. Instead, the
-main claim is evaluated on the observed-only fallback risk model that uses only features
-available in the BRFSS deployment setting. This avoids presenting imputed complete-evidence
-inputs as if they were directly observed.
+reportable fairness audit is evaluated on the observed-only fallback risk model that uses
+only features available in the BRFSS deployment setting.
 
 ## Primary Result Positioning
 
@@ -29,9 +27,8 @@ compatibility alias.
 ## Robustness Positioning
 
 We report the stricter parity-ratio stress test as supplementary robustness evidence rather than
-the headline course-facing criterion. Imputation-based modes such as `conditional_soft_impute`
-and `conditional_multiple_impute` remain sensitivity analyses only. They are useful for probing
-missing-data uncertainty, but they are not the main reportable fairness path.
+the headline course-facing criterion. Supplementary robustness analyses are better kept in
+exported artifacts than in the main text.
 
 ## Leakage Exclusion Statement
 
@@ -45,7 +42,6 @@ Our final reporting interpretation depends on these explicit limits:
 
 - fairness is audited on balanced case-control subgroup samples rather than deployment-prevalence monitoring
 - subgroup thresholds are justified only for the audited BRFSS-derived subgroup distribution and should be recalibrated under material shift
-- imputation-based analyses still inherit domain-shift and proxy-variable caveats from Pima-to-BRFSS transfer
 - the pipeline is not end-to-end jointly optimized across BN, coordinator, and MDP
 - the MDP output is an illustrative representative rollout rather than a guaranteed care plan
 - external validation mainly reflects the partial-observation deployment path
@@ -53,11 +49,11 @@ Our final reporting interpretation depends on these explicit limits:
 
 ## Conclusion Wording (Recommended)
 
-Overall, the final pipeline improves methodological validity by separating the main reportable
-fairness claim from imputation-first assumptions. We therefore present
-`observed_only_equalized_fnr` as the primary fairness-audit mode, report the parity-ratio stress
-test as a stricter supplementary robustness check, and retain imputation-based analyses only as
-sensitivity evidence. If the audited observed-only result does not meet the project target, that
-failure should be reported directly rather than framed as mitigated.
+Overall, the final pipeline improves methodological validity by keeping the main reportable
+fairness claim on the observed-only deployment path. We therefore present
+`observed_only_equalized_fnr` as the primary fairness-audit mode and report the parity-ratio
+stress test only as a stricter supplementary robustness check. If the audited observed-only
+result does not meet the project target, that failure should be reported directly rather than
+framed as mitigated.
 
 For broader final-report wording beyond fairness, use `docs/report_preparation/`.
