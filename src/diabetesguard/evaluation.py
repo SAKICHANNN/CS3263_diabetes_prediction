@@ -11,7 +11,7 @@ import pandas as pd
 from sklearn.metrics import average_precision_score, brier_score_loss
 
 from .datasets import pima_frame_to_cases, split_pima_train_validation_holdout
-from .features import BRFSS_AGE_MIDPOINT, HIGHBP_TO_DIASTOLIC_PROXY
+from .features import BRFSS_AGE_MIDPOINT, HIGHBP_TO_DIASTOLIC_PROXY, bucket_age, bucket_bmi, bucket_bp, bucket_glucose
 from .imputation import ensure_imputers_ready
 from .paths import BRFSS_PATH, IMPUTER_METRICS_PATH, MUSTAFA_PATH
 
@@ -88,10 +88,10 @@ def _load_pima_holdout_cases():
     }
 
 
-def _load_mustafa_external_cases(n_pos=60, n_neg=60, seed=99):
-    if not os.path.exists(MUSTAFA_PATH):
+def _load_mustafa_external_cases(n_pos=60, n_neg=60, seed=99, mustafa_path=MUSTAFA_PATH):
+    if not os.path.exists(mustafa_path):
         return None, None
-    df = pd.read_csv(MUSTAFA_PATH)
+    df = pd.read_csv(mustafa_path)
     df = df[df.gender != "Other"].copy()
     pos_pool = df[df.diabetes == 1]
     neg_pool = df[df.diabetes == 0]
@@ -672,17 +672,13 @@ def evaluate_bn(bn, cases):
 def _naive_probability(glucose, bmi, age, bp, family_hx):
     logit = -3.0
     if glucose is not None:
-        g_bucket = 0 if glucose < 100 else (1 if glucose < 126 else (2 if glucose < 156 else 3))
-        logit += [0.0, 0.45, 1.35, 2.1][g_bucket]
+        logit += [0.0, 0.45, 1.35, 2.1][bucket_glucose(float(glucose))]
     if bmi is not None:
-        bmi_bucket = 0 if bmi < 25 else (1 if bmi < 30 else (2 if bmi < 35 else 3))
-        logit += [0.0, 0.35, 0.8, 1.1][bmi_bucket]
+        logit += [0.0, 0.35, 0.8, 1.1][bucket_bmi(float(bmi))]
     if age is not None:
-        age_bucket = 0 if age < 35 else (1 if age < 50 else (2 if age < 65 else 3))
-        logit += [0.0, 0.25, 0.55, 0.85][age_bucket]
+        logit += [0.0, 0.25, 0.55, 0.85][bucket_age(float(age))]
     if bp is not None:
-        bp_bucket = 0 if bp < 80 else (1 if bp < 90 else 2)
-        logit += [0.0, 0.15, 0.35][bp_bucket]
+        logit += [0.0, 0.15, 0.35][bucket_bp(float(bp))]
     if family_hx is not None:
         logit += 0.45 if family_hx else 0.0
     return float(1.0 / (1.0 + math.exp(-logit)))
@@ -2013,7 +2009,7 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
 def evaluate_ood_mustafa(bn, mustafa_path=MUSTAFA_PATH):
     if not os.path.exists(mustafa_path):
         return {"error": "Mustafa dataset not found", "path": mustafa_path}
-    cases, meta = _load_mustafa_external_cases()
+    cases, meta = _load_mustafa_external_cases(mustafa_path=mustafa_path)
     metrics = evaluate_bn(bn, cases)
     if metrics["model_variant"] == "observed_only_bn":
         note = "External Mustafa validation uses the observed-only fallback path because glucose and family-history are unavailable in this dataset."

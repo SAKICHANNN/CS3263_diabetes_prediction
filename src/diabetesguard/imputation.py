@@ -194,10 +194,14 @@ def _multiclass_probs_from_logits(logits, temperature, classes):
     shifted = scaled_logits - np.max(scaled_logits, axis=1, keepdims=True)
     exp_vals = np.exp(shifted)
     probs_raw = exp_vals / np.sum(exp_vals, axis=1, keepdims=True)
-    for idx, cls in enumerate(np.asarray(classes, dtype=int)):
+    class_indices = np.asarray(classes, dtype=int)
+    for idx, cls in enumerate(class_indices):
         probs[:, int(cls)] = probs_raw[:, idx]
-    probs = np.clip(probs, 1e-8, 1.0)
-    probs = probs / probs.sum(axis=1, keepdims=True)
+    # Clip only columns that were actually populated.  Applying clip to all 4
+    # columns would give a nonzero floor to classes absent from this model
+    # member (e.g. a bootstrap sample that never saw class 3), which is wrong.
+    probs[:, class_indices] = np.clip(probs[:, class_indices], 1e-8, 1.0)
+    probs = probs / np.maximum(probs.sum(axis=1, keepdims=True), 1e-12)
     return probs
 
 
