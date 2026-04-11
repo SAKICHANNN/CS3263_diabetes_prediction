@@ -1,0 +1,88 @@
+{
+  "added": [
+    [
+      "fairness",
+      "fairness_mode"
+    ],
+    [
+      "fairness",
+      "mode_comparison"
+    ],
+    [
+      "fairness",
+      "valid_for_reporting"
+    ]
+  ],
+  "removed": [],
+  "changed": [
+    {
+      "path": "fairness.fnr_disparity",
+      "baseline": 0.16,
+      "refactor": 0.56
+    },
+    {
+      "path": "fairness.groups.Middle_Male.fp",
+      "baseline": 8,
+      "refactor": 19
+    },
+    {
+      "path": "fairness.groups.Middle_Male.fpr",
+      "baseline": 0.32,
+      "refactor": 0.76
+    },
+    {
+      "path": "fairness.groups.Middle_Male.tn",
+      "baseline": 17,
+      "refactor": 6
+    },
+    {
+      "path": "fairness.groups.Senior_Mixed.fn",
+      "baseline": 3,
+      "refactor": 0
+    },
+    {
+      "path": "fairness.groups.Senior_Mixed.fnr",
+      "baseline": 0.12,
+      "refactor": 0.0
+    },
+    {
+      "path": "fairness.groups.Senior_Mixed.fp",
+      "baseline": 9,
+      "refactor": 25
+    },
+    {
+      "path": "fairness.groups.Senior_Mixed.fpr",
+      "baseline": 0.36,
+      "refactor": 1.0
+    },
+    {
+      "path": "fairness.groups.Senior_Mixed.tn",
+      "baseline": 16,
+      "refactor": 0
+    },
+    {
+      "path": "fairness.groups.Senior_Mixed.tp",
+      "baseline": 22,
+      "refactor": 25
+    },
+    {
+      "path": "fairness.groups.Young_Female.fn",
+      "baseline": 4,
+      "refactor": 14
+    },
+    {
+      "path": "fairness.groups.Young_Female.fnr",
+      "baseline": 0.16,
+      "refactor": 0.56
+    },
+    {
+      "path": "fairness.groups.Young_Female.tp",
+      "baseline": 21,
+      "refactor": 11
+    }
+  ],
+  "same_count": 613,
+  "changed_count": 13,
+  "added_count": 3,
+  "removed_count": 0
+}
