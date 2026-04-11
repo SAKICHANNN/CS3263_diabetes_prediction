@@ -45,6 +45,7 @@ Read these first if you want the final state of the project rather than historic
 
 - `outputs/results.json`
 - `docs/justification.md`
+- `docs/main_to_current_net_changes.md`
 - `docs/system_evolution_log_2026-04-10.md`
 - `docs/fix_log_2026-04-10.md`
 
