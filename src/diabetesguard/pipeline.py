@@ -297,6 +297,8 @@ def run_full_pipeline(
             )
         if "thresholds" in fairness:
             print(f"  Group thresholds: {fairness['thresholds']}")
+        if fairness.get("threshold_selection", {}).get("selected_candidate"):
+            print(f"  Threshold candidate: {fairness['threshold_selection']['selected_candidate']}")
         dev_summary = fairness.get("development_summary") or fairness.get("repeat_summary")
         if dev_summary:
             if "seed_aggregation" in fairness:
@@ -347,6 +349,13 @@ def run_full_pipeline(
             perm = fairness["statistical_inference"].get("permutation_test")
             if perm:
                 print(f"  Permutation test p-value: {perm['p_value']:.4f}")
+        if fairness.get("stability_diagnostics", {}).get("worst_final_audit_seeds"):
+            worst = fairness["stability_diagnostics"]["worst_final_audit_seeds"][0]
+            print(
+                "  Worst seed: "
+                f"{worst['seed']}  composite={worst['composite_disparity']:.1%}  "
+                f"max FNR group={worst['max_fnr_group']}  max FPR group={worst['max_fpr_group']}"
+            )
         if "mi_summary" in fairness:
             dsum = fairness["mi_summary"]["fnr_disparity"]
             print(f"  MI disparity interval (2.5%-97.5%): {dsum['q025']:.1%} - {dsum['q975']:.1%}")
