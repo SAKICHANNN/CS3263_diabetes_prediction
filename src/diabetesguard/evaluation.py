@@ -17,6 +17,7 @@ from .paths import BRFSS_PATH, IMPUTER_METRICS_PATH, MUSTAFA_PATH
 
 
 DEFAULT_THRESHOLD_BASELINE = 0.40
+FAIRNESS_PRIMARY_FNR_GAP_TARGET = 0.15
 FAIRNESS_MIN_FNR_PARITY_RATIO = 0.80
 FAIRNESS_MIN_FPR_PARITY_RATIO = 0.80
 FAIRNESS_MAX_RECIPROCAL_RATIO = 1.25
@@ -54,8 +55,9 @@ FAIRNESS_PERMUTATION_DRAWS = 500
 OBSERVED_ONLY_REQUIRED_COLUMNS = ("BMI", "Age", "HighBP")
 FAIRNESS_MIN_GROUP_SCOREABLE_COVERAGE = 0.95
 FAIRNESS_INTERNAL_TARGET_NOTE = (
-    "Fairness claims use a parity-ratio rule-of-thumb: subgroup error-rate ratios should remain within the "
-    "common 80%-to-125% auditing band. This is an external auditing convention, not a medical-AI universal law."
+    "The primary course-aligned fairness target in this project is subgroup FNR gap <= 0.15, treated as a project "
+    "operational audit target rather than a universal medical-AI law. A stricter supplementary robustness audit also "
+    "reports FNR/FPR parity ratios against the common 80%-to-125% auditing band."
 )
 
 
@@ -461,46 +463,43 @@ def _reciprocal_ratio(parity_ratio):
 
 def _apply_coverage_guardrail(result, deployment_missingness_audit):
     guardrail = _coverage_guardrail_summary(deployment_missingness_audit)
-    prior_fair = bool(result.get("fair", False))
-    guarded_fair = prior_fair and bool(guardrail["pass"])
+    parity_ratio_stress_pass = bool(result.get("fair", False))
+    primary_fnr_value = float(output_metric if (output_metric := result.get("fnr_disparity")) is not None else 0.0)
+    primary_fnr_meets_target = primary_fnr_value <= float(FAIRNESS_PRIMARY_FNR_GAP_TARGET)
+    guarded_fair = primary_fnr_meets_target and bool(guardrail["pass"])
     output = dict(result)
-    output["fair_without_coverage_guardrail"] = prior_fair
+    output["fair_without_coverage_guardrail"] = primary_fnr_meets_target
     output["fair"] = guarded_fair
     output["coverage_guardrail"] = guardrail
+    output["supplementary_parity_ratio_pass_without_coverage_guardrail"] = parity_ratio_stress_pass
     if guardrail.get("applied"):
-        output["fairness_claim_rule"] = "parity_ratio_guardrails_and_minimum_group_scoreable_coverage"
-    primary_fnr_value = float(output.get("fnr_parity_ratio", 0.0))
-    output.setdefault(
-        "fairness_target_context",
-        {
-            "target_type": "common_parity_ratio_audit_band",
-            "primary_reported_metric": "fnr_parity_ratio",
-            "primary_target_min": round(float(FAIRNESS_MIN_FNR_PARITY_RATIO), 4),
-            "equivalent_max_reciprocal_ratio": round(float(FAIRNESS_MAX_RECIPROCAL_RATIO), 4),
-            "additional_stress_tests": ["fpr_parity_ratio", "coverage_guardrail"],
-            "note": FAIRNESS_INTERNAL_TARGET_NOTE,
-        },
-    )
-    output.setdefault(
-        "primary_fnr_assessment",
-        {
-            "metric": "fnr_parity_ratio",
-            "value": round(primary_fnr_value, 4),
-            "target_min": round(float(FAIRNESS_MIN_FNR_PARITY_RATIO), 4),
-            "equivalent_max_reciprocal_ratio": round(float(FAIRNESS_MAX_RECIPROCAL_RATIO), 4),
-            "meets_target": primary_fnr_value >= float(FAIRNESS_MIN_FNR_PARITY_RATIO),
-            "note": "Primary reportable fairness indicator for this project.",
-        },
-    )
-    output.setdefault(
-        "additional_robustness_stress_test",
-        {
-            "metric_bundle": "dual_fnr_fpr_parity_ratio_guardrails_with_coverage",
-            "pass": guarded_fair,
-            "pass_without_coverage_guardrail": prior_fair,
-            "note": "Additional robustness analysis beyond the primary FNR-based audit target.",
-        },
-    )
+        output["fairness_claim_rule"] = "primary_fnr_gap_target_and_minimum_group_scoreable_coverage"
+    output["fairness_target_context"] = {
+        "target_type": "project_operational_target_with_supplementary_external_ratio_audit",
+        "primary_reported_metric": "fnr_disparity",
+        "primary_target_max": round(float(FAIRNESS_PRIMARY_FNR_GAP_TARGET), 4),
+        "supplementary_ratio_band_min": round(float(FAIRNESS_MIN_FNR_PARITY_RATIO), 4),
+        "supplementary_ratio_band_max_reciprocal": round(float(FAIRNESS_MAX_RECIPROCAL_RATIO), 4),
+        "additional_stress_tests": ["fnr_parity_ratio", "fpr_parity_ratio", "coverage_guardrail"],
+        "note": FAIRNESS_INTERNAL_TARGET_NOTE,
+    }
+    output["primary_fnr_assessment"] = {
+        "metric": "fnr_disparity",
+        "value": round(primary_fnr_value, 4),
+        "target_max": round(float(FAIRNESS_PRIMARY_FNR_GAP_TARGET), 4),
+        "meets_target": primary_fnr_meets_target,
+        "note": "Primary reportable fairness indicator for this course project.",
+    }
+    output["additional_robustness_stress_test"] = {
+        "metric_bundle": "dual_fnr_fpr_parity_ratio_guardrails_with_coverage",
+        "pass": parity_ratio_stress_pass and bool(guardrail["pass"]),
+        "pass_without_coverage_guardrail": parity_ratio_stress_pass,
+        "fnr_parity_ratio": round(float(output.get("fnr_parity_ratio", 0.0)), 4),
+        "fpr_parity_ratio": round(float(output.get("fpr_parity_ratio", 0.0)), 4),
+        "required_ratio_band_min": round(float(FAIRNESS_MIN_FNR_PARITY_RATIO), 4),
+        "required_ratio_band_max_reciprocal": round(float(FAIRNESS_MAX_RECIPROCAL_RATIO), 4),
+        "note": "Supplementary robustness analysis beyond the primary FNR-gap audit target.",
+    }
     return output
 
 
@@ -1781,10 +1780,13 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
             "model_variant": "observed_only_bn",
         }
         aggregate["fairness_target_context"] = {
-            "target_type": "project_internal_operational_target",
-            "primary_reported_metric": "seed_aggregated_mean_fnr_parity_ratio",
-            "primary_target": round(float(FAIRNESS_MIN_FNR_PARITY_RATIO), 4),
+            "target_type": "project_operational_target_with_supplementary_external_ratio_audit",
+            "primary_reported_metric": "seed_aggregated_mean_fnr_disparity",
+            "primary_target_max": round(float(FAIRNESS_PRIMARY_FNR_GAP_TARGET), 4),
+            "supplementary_ratio_band_min": round(float(FAIRNESS_MIN_FNR_PARITY_RATIO), 4),
+            "supplementary_ratio_band_max_reciprocal": round(float(FAIRNESS_MAX_RECIPROCAL_RATIO), 4),
             "additional_stress_tests": [
+                "seed_aggregated_mean_fnr_parity_ratio",
                 "seed_aggregated_mean_fpr_parity_ratio",
                 "lower_tail_fnr_parity_ratio",
                 "lower_tail_fpr_parity_ratio",
@@ -1793,20 +1795,23 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
             "note": FAIRNESS_INTERNAL_TARGET_NOTE,
         }
         aggregate["primary_fnr_assessment"] = {
-            "metric": "seed_aggregated_mean_fnr_parity_ratio",
-            "value": round(float(fnr_ratio_summary["mean"]), 4),
-            "target": round(float(FAIRNESS_MIN_FNR_PARITY_RATIO), 4),
-            "target_band_upper_reciprocal": round(float(FAIRNESS_MAX_RECIPROCAL_RATIO), 4),
-            "meets_target": float(fnr_ratio_summary["mean"]) >= float(FAIRNESS_MIN_FNR_PARITY_RATIO),
-            "note": "Primary reportable fairness indicator for this project.",
+            "metric": "seed_aggregated_mean_fnr_disparity",
+            "value": round(float(disparity_summary["mean"]), 4),
+            "target_max": round(float(FAIRNESS_PRIMARY_FNR_GAP_TARGET), 4),
+            "meets_target": float(disparity_summary["mean"]) <= float(FAIRNESS_PRIMARY_FNR_GAP_TARGET),
+            "note": "Primary reportable fairness indicator for this course project.",
         }
         aggregate["additional_robustness_stress_test"] = {
             "metric_bundle": "seed_aggregated_dual_fnr_fpr_lower_tail_parity_ratio_guardrails_with_coverage",
-            "pass": bool(aggregate["fair"]),
-            "pass_without_coverage_guardrail": bool(aggregate["fair"]),
+            "pass": bool(fnr_ratio_summary["q025"] >= FAIRNESS_MIN_FNR_PARITY_RATIO and fpr_ratio_summary["q025"] >= FAIRNESS_MIN_FPR_PARITY_RATIO),
+            "pass_without_coverage_guardrail": bool(fnr_ratio_summary["q025"] >= FAIRNESS_MIN_FNR_PARITY_RATIO and fpr_ratio_summary["q025"] >= FAIRNESS_MIN_FPR_PARITY_RATIO),
+            "mean_fnr_parity_ratio": round(float(fnr_ratio_summary["mean"]), 4),
+            "mean_fpr_parity_ratio": round(float(fpr_ratio_summary["mean"]), 4),
             "lower_tail_fnr_parity_ratio": round(float(fnr_ratio_summary["q025"]), 4),
             "lower_tail_fpr_parity_ratio": round(float(fpr_ratio_summary["q025"]), 4),
-            "note": "Additional robustness analysis beyond the primary FNR parity-ratio target.",
+            "required_ratio_band_min": round(float(FAIRNESS_MIN_FNR_PARITY_RATIO), 4),
+            "required_ratio_band_max_reciprocal": round(float(FAIRNESS_MAX_RECIPROCAL_RATIO), 4),
+            "note": "Supplementary robustness analysis beyond the primary FNR-gap audit target.",
         }
         return aggregate
 

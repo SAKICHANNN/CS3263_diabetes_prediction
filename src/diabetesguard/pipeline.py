@@ -260,14 +260,15 @@ def run_full_pipeline(
             print(f"  {group:<20}  FNR={vals['fnr']:.1%}  FPR={vals['fpr']:.1%}")
         if "seed_aggregation" in fairness:
             print(
-                "\n  Seed-aggregated final-audit mean parity ratios: "
-                f"FNR={fairness.get('fnr_parity_ratio', 0.0):.3f}  "
-                f"FPR={fairness.get('fpr_parity_ratio', 0.0):.3f}"
+                "\n  Seed-aggregated final-audit mean fairness summary: "
+                f"FNR gap={fairness.get('fnr_disparity', 0.0):.1%}  "
+                f"FNR ratio={fairness.get('fnr_parity_ratio', 0.0):.3f}  "
+                f"FPR ratio={fairness.get('fpr_parity_ratio', 0.0):.3f}"
             )
             primary = fairness.get("primary_fnr_assessment", {})
             print(
                 "  Primary fairness indicator "
-                f"({primary.get('metric', 'fnr_parity_ratio')} >= {primary.get('target', 0.8):.2f} lower-band target): "
+                f"({primary.get('metric', 'fnr_disparity')} <= {primary.get('target_max', 0.15):.0%} project target): "
                 f"{'MEETS' if primary.get('meets_target') else 'DOES NOT MEET'}"
             )
             stress = fairness.get("additional_robustness_stress_test", {})
@@ -279,14 +280,15 @@ def run_full_pipeline(
         else:
             print(
                 "\n  Fairness summary: "
+                f"FNR gap={fairness['fnr_disparity']:.1%}  "
                 f"FNR ratio={fairness.get('fnr_parity_ratio', 0.0):.3f}  "
                 f"FPR ratio={fairness.get('fpr_parity_ratio', 0.0):.3f}  "
-                f"(gaps: FNR={fairness['fnr_disparity']:.1%}  FPR={fairness['fpr_disparity']:.1%})"
+                f"(FPR gap={fairness['fpr_disparity']:.1%})"
             )
             primary = fairness.get("primary_fnr_assessment", {})
             print(
                 "  Primary fairness indicator "
-                f"({primary.get('metric', 'fnr_parity_ratio')} >= {primary.get('target', 0.8):.2f} lower-band target): "
+                f"({primary.get('metric', 'fnr_disparity')} <= {primary.get('target_max', 0.15):.0%} project target): "
                 f"{'MEETS' if primary.get('meets_target') else 'DOES NOT MEET'}"
             )
             stress = fairness.get("additional_robustness_stress_test", {})
