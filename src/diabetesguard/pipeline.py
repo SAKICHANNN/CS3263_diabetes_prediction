@@ -263,11 +263,35 @@ def run_full_pipeline(
                 "\n  Seed-aggregated final-audit mean disparities: "
                 f"FNR={fairness['fnr_disparity']:.1%}  FPR={fairness['fpr_disparity']:.1%}"
             )
-            print(f"  Robust fairness claim (97.5% FNR/FPR gaps <= 15%): {'PASS' if fairness['fair'] else 'FAIL'}")
+            primary = fairness.get("primary_fnr_assessment", {})
+            print(
+                "  Primary fairness indicator "
+                f"({primary.get('metric', 'fnr_disparity')} <= {primary.get('target', 0.15):.0%} internal target): "
+                f"{'MEETS' if primary.get('meets_target') else 'DOES NOT MEET'}"
+            )
+            stress = fairness.get("additional_robustness_stress_test", {})
+            print(
+                "  Additional robustness stress test "
+                "(dual FNR/FPR upper-tail guardrails + coverage): "
+                f"{'PASS' if stress.get('pass') else 'FAIL'}"
+            )
         else:
             print(f"\n  Max disparities: FNR={fairness['fnr_disparity']:.1%}  FPR={fairness['fpr_disparity']:.1%}")
-            print(f"  Fairness (FNR/FPR gaps <=15%): {'PASS' if fairness['fair'] else 'FAIL'}")
+            primary = fairness.get("primary_fnr_assessment", {})
+            print(
+                "  Primary fairness indicator "
+                f"({primary.get('metric', 'fnr_disparity')} <= {primary.get('target', 0.15):.0%} internal target): "
+                f"{'MEETS' if primary.get('meets_target') else 'DOES NOT MEET'}"
+            )
+            stress = fairness.get("additional_robustness_stress_test", {})
+            print(
+                "  Additional robustness stress test "
+                "(dual disparity guardrails + coverage): "
+                f"{'PASS' if stress.get('pass') else 'FAIL'}"
+            )
         print(f"  Fairness mode: {fairness.get('fairness_mode', fairness_mode)}")
+        if fairness.get("fairness_target_context", {}).get("note"):
+            print(f"  Target note: {fairness['fairness_target_context']['note']}")
         if fairness.get("thresholds"):
             print("  Note: Fairness uses BRFSS subgroup-specific thresholds and is reported separately from external validation metrics.")
         if "overall_metadata" in fairness:

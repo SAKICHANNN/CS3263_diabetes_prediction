@@ -52,6 +52,10 @@ FAIRNESS_BOOTSTRAP_RESAMPLES = 2000
 FAIRNESS_PERMUTATION_DRAWS = 500
 OBSERVED_ONLY_REQUIRED_COLUMNS = ("BMI", "Age", "HighBP")
 FAIRNESS_MIN_GROUP_SCOREABLE_COVERAGE = 0.95
+FAIRNESS_INTERNAL_TARGET_NOTE = (
+    "The 0.15 disparity value is treated here as a project-internal operational audit target, "
+    "not as a universally mandated medical-AI fairness cutoff."
+)
 
 
 def _fallback_demo_cases():
@@ -446,6 +450,36 @@ def _apply_coverage_guardrail(result, deployment_missingness_audit):
     output["coverage_guardrail"] = guardrail
     if guardrail.get("applied"):
         output["fairness_claim_rule"] = "disparity_guardrails_and_minimum_group_scoreable_coverage"
+    primary_fnr_value = float(output.get("fnr_disparity", 0.0))
+    output.setdefault(
+        "fairness_target_context",
+        {
+            "target_type": "project_internal_operational_target",
+            "primary_reported_metric": "fnr_disparity",
+            "primary_target": round(float(FAIRNESS_MAX_FNR_DISPARITY), 4),
+            "additional_stress_tests": ["fpr_disparity", "coverage_guardrail"],
+            "note": FAIRNESS_INTERNAL_TARGET_NOTE,
+        },
+    )
+    output.setdefault(
+        "primary_fnr_assessment",
+        {
+            "metric": "fnr_disparity",
+            "value": round(primary_fnr_value, 4),
+            "target": round(float(FAIRNESS_MAX_FNR_DISPARITY), 4),
+            "meets_target": primary_fnr_value <= float(FAIRNESS_MAX_FNR_DISPARITY),
+            "note": "Primary reportable fairness indicator for this project.",
+        },
+    )
+    output.setdefault(
+        "additional_robustness_stress_test",
+        {
+            "metric_bundle": "dual_fnr_fpr_disparity_guardrails_with_coverage",
+            "pass": guarded_fair,
+            "pass_without_coverage_guardrail": prior_fair,
+            "note": "Additional robustness analysis beyond the primary FNR-based audit target.",
+        },
+    )
     return output
 
 
@@ -1613,6 +1647,33 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
             "stability_diagnostics": _seed_driver_summary(seed_driver_records),
             "reference_seed_result": {k: v for k, v in seed_runs[0].items() if k != "audit_payload"},
             "model_variant": "observed_only_bn",
+        }
+        aggregate["fairness_target_context"] = {
+            "target_type": "project_internal_operational_target",
+            "primary_reported_metric": "seed_aggregated_mean_fnr_disparity",
+            "primary_target": round(float(FAIRNESS_MAX_FNR_DISPARITY), 4),
+            "additional_stress_tests": [
+                "seed_aggregated_mean_fpr_disparity",
+                "upper_tail_fnr_disparity",
+                "upper_tail_fpr_disparity",
+                "coverage_guardrail",
+            ],
+            "note": FAIRNESS_INTERNAL_TARGET_NOTE,
+        }
+        aggregate["primary_fnr_assessment"] = {
+            "metric": "seed_aggregated_mean_fnr_disparity",
+            "value": round(float(disparity_summary["mean"]), 4),
+            "target": round(float(FAIRNESS_MAX_FNR_DISPARITY), 4),
+            "meets_target": float(disparity_summary["mean"]) <= float(FAIRNESS_MAX_FNR_DISPARITY),
+            "note": "Primary reportable fairness indicator for this project.",
+        }
+        aggregate["additional_robustness_stress_test"] = {
+            "metric_bundle": "seed_aggregated_dual_fnr_fpr_upper_tail_guardrails_with_coverage",
+            "pass": bool(aggregate["fair"]),
+            "pass_without_coverage_guardrail": bool(aggregate["fair"]),
+            "upper_tail_fnr_disparity": round(float(disparity_summary["q975"]), 4),
+            "upper_tail_fpr_disparity": round(float(fpr_disparity_summary["q975"]), 4),
+            "note": "Additional robustness analysis beyond the primary FNR-based audit target.",
         }
         return aggregate
 
