@@ -6,7 +6,9 @@ Fixes identified through a full project code review covering all five source
 modules.  Changes address dead code, algorithmic incorrectness, crash risks,
 and redundant computation.  No documentation changes are included.
 
-Commit: `d2af21c`  Branch: `experiment-fairness-improvement`
+Code fixes commit: `d2af21c`  
+Log file commit: `3628e7e`  
+Branch: `experiment-fairness-improvement`
 
 ---
 
