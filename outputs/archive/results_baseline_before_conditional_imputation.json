@@ -1,0 +1,912 @@
+{
+  "metrics": {
+    "accuracy": 0.7333,
+    "sensitivity": 0.7,
+    "specificity": 0.7667,
+    "ppv": 0.75,
+    "auc": 0.8393,
+    "tp": 42,
+    "tn": 46,
+    "fp": 14,
+    "fn": 18,
+    "confusion_matrix": [
+      [
+        46,
+        14
+      ],
+      [
+        18,
+        42
+      ]
+    ],
+    "per_case": [
+      {
+        "name": "Pima#000_D",
+        "p_yes": 0.525,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#001_D",
+        "p_yes": 0.343,
+        "pred": 0,
+        "true": 1
+      },
+      {
+        "name": "Pima#002_D",
+        "p_yes": 0.3894,
+        "pred": 0,
+        "true": 1
+      },
+      {
+        "name": "Pima#003_D",
+        "p_yes": 0.525,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#004_D",
+        "p_yes": 0.81,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#005_D",
+        "p_yes": 0.7595,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#006_D",
+        "p_yes": 0.3894,
+        "pred": 0,
+        "true": 1
+      },
+      {
+        "name": "Pima#007_D",
+        "p_yes": 0.525,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#008_D",
+        "p_yes": 0.657,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#009_D",
+        "p_yes": 0.5987,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#010_D",
+        "p_yes": 0.9309,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#011_D",
+        "p_yes": 0.5987,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#012_D",
+        "p_yes": 0.6106,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#013_D",
+        "p_yes": 0.525,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#014_D",
+        "p_yes": 0.7006,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#015_D",
+        "p_yes": 0.525,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#016_D",
+        "p_yes": 0.7006,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#017_D",
+        "p_yes": 0.2592,
+        "pred": 0,
+        "true": 1
+      },
+      {
+        "name": "Pima#018_D",
+        "p_yes": 0.7311,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#019_D",
+        "p_yes": 0.852,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#020_D",
+        "p_yes": 0.2227,
+        "pred": 0,
+        "true": 1
+      },
+      {
+        "name": "Pima#021_D",
+        "p_yes": 0.525,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#022_D",
+        "p_yes": 0.7006,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#023_D",
+        "p_yes": 0.3894,
+        "pred": 0,
+        "true": 1
+      },
+      {
+        "name": "Pima#024_D",
+        "p_yes": 0.81,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#025_D",
+        "p_yes": 0.7006,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#026_D",
+        "p_yes": 0.1301,
+        "pred": 0,
+        "true": 1
+      },
+      {
+        "name": "Pima#027_D",
+        "p_yes": 0.5498,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#028_D",
+        "p_yes": 0.7006,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#029_D",
+        "p_yes": 0.2059,
+        "pred": 0,
+        "true": 1
+      },
+      {
+        "name": "Pima#030_D",
+        "p_yes": 0.343,
+        "pred": 0,
+        "true": 1
+      },
+      {
+        "name": "Pima#031_D",
+        "p_yes": 0.6682,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#032_D",
+        "p_yes": 0.81,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#033_D",
+        "p_yes": 0.7006,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#034_D",
+        "p_yes": 0.7006,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#035_D",
+        "p_yes": 0.7109,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#036_D",
+        "p_yes": 0.6682,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#037_D",
+        "p_yes": 0.657,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#038_D",
+        "p_yes": 0.7773,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#039_D",
+        "p_yes": 0.3775,
+        "pred": 0,
+        "true": 1
+      },
+      {
+        "name": "Pima#040_D",
+        "p_yes": 0.7595,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#041_D",
+        "p_yes": 0.525,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#042_D",
+        "p_yes": 0.1824,
+        "pred": 0,
+        "true": 1
+      },
+      {
+        "name": "Pima#043_D",
+        "p_yes": 0.3894,
+        "pred": 0,
+        "true": 1
+      },
+      {
+        "name": "Pima#044_D",
+        "p_yes": 0.343,
+        "pred": 0,
+        "true": 1
+      },
+      {
+        "name": "Pima#045_D",
+        "p_yes": 0.3894,
+        "pred": 0,
+        "true": 1
+      },
+      {
+        "name": "Pima#046_D",
+        "p_yes": 0.4134,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#047_D",
+        "p_yes": 0.3894,
+        "pred": 0,
+        "true": 1
+      },
+      {
+        "name": "Pima#048_D",
+        "p_yes": 0.6682,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#049_D",
+        "p_yes": 0.5987,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#050_D",
+        "p_yes": 0.6682,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#051_D",
+        "p_yes": 0.852,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#052_D",
+        "p_yes": 0.7006,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#053_D",
+        "p_yes": 0.4378,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#054_D",
+        "p_yes": 0.8022,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#055_D",
+        "p_yes": 0.2789,
+        "pred": 0,
+        "true": 1
+      },
+      {
+        "name": "Pima#056_D",
+        "p_yes": 0.5987,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#057_D",
+        "p_yes": 0.852,
+        "pred": 1,
+        "true": 1
+      },
+      {
+        "name": "Pima#058_D",
+        "p_yes": 0.3775,
+        "pred": 0,
+        "true": 1
+      },
+      {
+        "name": "Pima#059_D",
+        "p_yes": 0.3894,
+        "pred": 0,
+        "true": 1
+      },
+      {
+        "name": "Pima#060_N",
+        "p_yes": 0.1419,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#061_N",
+        "p_yes": 0.4013,
+        "pred": 1,
+        "true": 0
+      },
+      {
+        "name": "Pima#062_N",
+        "p_yes": 0.2059,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#063_N",
+        "p_yes": 0.1091,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#064_N",
+        "p_yes": 0.066,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#065_N",
+        "p_yes": 0.3775,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#066_N",
+        "p_yes": 0.4134,
+        "pred": 1,
+        "true": 0
+      },
+      {
+        "name": "Pima#067_N",
+        "p_yes": 0.1091,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#068_N",
+        "p_yes": 0.2227,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#069_N",
+        "p_yes": 0.066,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#070_N",
+        "p_yes": 0.657,
+        "pred": 1,
+        "true": 0
+      },
+      {
+        "name": "Pima#071_N",
+        "p_yes": 0.0522,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#072_N",
+        "p_yes": 0.1419,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#073_N",
+        "p_yes": 0.0691,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#074_N",
+        "p_yes": 0.2227,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#075_N",
+        "p_yes": 0.525,
+        "pred": 1,
+        "true": 0
+      },
+      {
+        "name": "Pima#076_N",
+        "p_yes": 0.0522,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#077_N",
+        "p_yes": 0.657,
+        "pred": 1,
+        "true": 0
+      },
+      {
+        "name": "Pima#078_N",
+        "p_yes": 0.6682,
+        "pred": 1,
+        "true": 0
+      },
+      {
+        "name": "Pima#079_N",
+        "p_yes": 0.0392,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#080_N",
+        "p_yes": 0.0392,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#081_N",
+        "p_yes": 0.0871,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#082_N",
+        "p_yes": 0.2227,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#083_N",
+        "p_yes": 0.4502,
+        "pred": 1,
+        "true": 0
+      },
+      {
+        "name": "Pima#084_N",
+        "p_yes": 0.7685,
+        "pred": 1,
+        "true": 0
+      },
+      {
+        "name": "Pima#085_N",
+        "p_yes": 0.2592,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#086_N",
+        "p_yes": 0.1419,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#087_N",
+        "p_yes": 0.3208,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#088_N",
+        "p_yes": 0.2789,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#089_N",
+        "p_yes": 0.1091,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#090_N",
+        "p_yes": 0.3775,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#091_N",
+        "p_yes": 0.3775,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#092_N",
+        "p_yes": 0.7595,
+        "pred": 1,
+        "true": 0
+      },
+      {
+        "name": "Pima#093_N",
+        "p_yes": 0.1419,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#094_N",
+        "p_yes": 0.2227,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#095_N",
+        "p_yes": 0.2227,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#096_N",
+        "p_yes": 0.066,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#097_N",
+        "p_yes": 0.066,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#098_N",
+        "p_yes": 0.8176,
+        "pred": 1,
+        "true": 0
+      },
+      {
+        "name": "Pima#099_N",
+        "p_yes": 0.0392,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#100_N",
+        "p_yes": 0.2227,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#101_N",
+        "p_yes": 0.7595,
+        "pred": 1,
+        "true": 0
+      },
+      {
+        "name": "Pima#102_N",
+        "p_yes": 0.1419,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#103_N",
+        "p_yes": 0.1301,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#104_N",
+        "p_yes": 0.2592,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#105_N",
+        "p_yes": 0.2059,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#106_N",
+        "p_yes": 0.3894,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#107_N",
+        "p_yes": 0.2059,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#108_N",
+        "p_yes": 0.0392,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#109_N",
+        "p_yes": 0.525,
+        "pred": 1,
+        "true": 0
+      },
+      {
+        "name": "Pima#110_N",
+        "p_yes": 0.066,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#111_N",
+        "p_yes": 0.525,
+        "pred": 1,
+        "true": 0
+      },
+      {
+        "name": "Pima#112_N",
+        "p_yes": 0.066,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#113_N",
+        "p_yes": 0.1824,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#114_N",
+        "p_yes": 0.3208,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#115_N",
+        "p_yes": 0.066,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#116_N",
+        "p_yes": 0.2059,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#117_N",
+        "p_yes": 0.5744,
+        "pred": 1,
+        "true": 0
+      },
+      {
+        "name": "Pima#118_N",
+        "p_yes": 0.2315,
+        "pred": 0,
+        "true": 0
+      },
+      {
+        "name": "Pima#119_N",
+        "p_yes": 0.1091,
+        "pred": 0,
+        "true": 0
+      }
+    ]
+  },
+  "ablation": {
+    "accuracy": 0.7417,
+    "sensitivity": 0.6667,
+    "specificity": 0.8167,
+    "tp": 40,
+    "tn": 49,
+    "fp": 11,
+    "fn": 20
+  },
+  "fairness": {
+    "groups": {
+      "Young_Female": {
+        "tp": 21,
+        "tn": 24,
+        "fp": 1,
+        "fn": 4,
+        "fnr": 0.16,
+        "fpr": 0.04,
+        "n": 50
+      },
+      "Middle_Male": {
+        "tp": 25,
+        "tn": 17,
+        "fp": 8,
+        "fn": 0,
+        "fnr": 0.0,
+        "fpr": 0.32,
+        "n": 50
+      },
+      "Senior_Mixed": {
+        "tp": 22,
+        "tn": 16,
+        "fp": 9,
+        "fn": 3,
+        "fnr": 0.12,
+        "fpr": 0.36,
+        "n": 50
+      }
+    },
+    "fnr_disparity": 0.16,
+    "fair": false,
+    "source": "BRFSS_2015"
+  },
+  "mdp_iterations": 170,
+  "gamma": 0.9,
+  "ood_mustafa": {
+    "dataset": "Mustafa_iammustafatz",
+    "n": 120,
+    "features_used": [
+      "BMI",
+      "Age",
+      "BloodPressure(hypertension proxy)"
+    ],
+    "features_marginalised": [
+      "Glucose",
+      "FamilyHx"
+    ],
+    "auc": 0.8454,
+    "accuracy": 0.775,
+    "sensitivity": 0.8333,
+    "specificity": 0.7167,
+    "tp": 50,
+    "tn": 43,
+    "fp": 17,
+    "fn": 10,
+    "note": "Glucose excluded (near-tautological in Mustafa: all diabetics have glucose>=126). VE marginalises Glucose and FamilyHx."
+  },
+  "v_star": [
+    223.6,
+    223.6,
+    223.6,
+    223.6,
+    223.6,
+    223.6,
+    223.6,
+    223.6,
+    291.6,
+    291.6,
+    291.6,
+    291.6,
+    291.6,
+    291.6,
+    291.6,
+    291.6,
+    381.081,
+    381.081,
+    381.081,
+    381.081,
+    381.081,
+    381.081,
+    381.081,
+    381.081,
+    500.0,
+    500.0,
+    500.0,
+    500.0,
+    500.0,
+    500.0,
+    500.0,
+    500.0
+  ],
+  "policy": [
+    "DoGlucoseTest",
+    "DoGlucoseTest",
+    "DoGlucoseTest",
+    "DoGlucoseTest",
+    "DoGlucoseTest",
+    "DoGlucoseTest",
+    "DoGlucoseTest",
+    "DoGlucoseTest",
+    "DoGlucoseTest",
+    "DoGlucoseTest",
+    "DoGlucoseTest",
+    "DoGlucoseTest",
+    "DoGlucoseTest",
+    "DoGlucoseTest",
+    "DoGlucoseTest",
+    "DoGlucoseTest",
+    "DoGlucoseTest",
+    "DoGlucoseTest",
+    "DoGlucoseTest",
+    "DoGlucoseTest",
+    "DoGlucoseTest",
+    "DoGlucoseTest",
+    "DoGlucoseTest",
+    "DoGlucoseTest",
+    "SeeDoctor",
+    "SeeDoctor",
+    "SeeDoctor",
+    "SeeDoctor",
+    "SeeDoctor",
+    "SeeDoctor",
+    "SeeDoctor",
+    "SeeDoctor"
+  ],
+  "demo_results": {
+    "Alice, 28F - Low risk": {
+      "p_yes": 0.0392,
+      "urgency": "Low",
+      "decision": "DoNothing",
+      "eu": 80
+    },
+    "Bob, 45M - Moderate risk": {
+      "p_yes": 0.4134,
+      "urgency": "High",
+      "decision": "SeeDoctor",
+      "eu": 85
+    },
+    "Carol, 52F - High risk": {
+      "p_yes": 0.852,
+      "urgency": "Critical",
+      "decision": "SeeDoctor",
+      "eu": 85
+    },
+    "David, 60M - Critical": {
+      "p_yes": 0.9309,
+      "urgency": "Critical",
+      "decision": "SeeDoctor",
+      "eu": 95
+    },
+    "Eve - Partial data (no BP)": {
+      "p_yes": 0.8398,
+      "urgency": "Critical",
+      "decision": "SeeDoctor",
+      "eu": 95
+    }
+  }
+}

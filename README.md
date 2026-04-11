@@ -1,10 +1,20 @@
 # CS3263_diabetes_prediction
 
+DiabetesGuard is a multi-stage diabetes decision-support prototype built for CS3263. The current final architecture uses:
+
+- `full_bn` as the primary complete-evidence diagnostic path
+- `observed_only_bn` as the fallback path when `Glucose` and `FamilyHx` are unavailable
+- an Influence-Diagram-style coordinator for action selection
+- an MDP follow-up planner for `MonitorHome` cases
+- a Responsible-AI fairness audit on the observed-only deployment pathway
+
+The codebase no longer treats imputation as the main reportable path. Imputation-based modes are retained only for sensitivity analysis.
+
 ## Project Structure
 
 - `src/diabetesguard/`
   - `paths.py`: centralized data/output path definitions.
-  - `bn.py`: Bayesian Network model and inference.
+  - `bn.py`: primary complete-evidence BN path plus observed-only fallback routing.
   - `coordinator.py`: Influence Diagram coordinator logic.
   - `mdp.py`: MDP model, value iteration, and plan extraction.
   - `evaluation.py`: test loading and evaluation utilities.
@@ -13,21 +23,38 @@
 - `data/raw/`
   - Input datasets (`diabetes.csv`, `diabetes_012_health_indicators_BRFSS2015.csv`, `diabetes_prediction_dataset.csv`).
 - `outputs/`
-  - Generated artifacts (`results.json`, imputation artifacts, calibration metrics, and comparison outputs).
+  - Generated artifacts for the current canonical run.
+  - `results.json`: current reportable pipeline output.
+  - imputer artifacts: retained for sensitivity analysis and calibration evidence, not for the main reportable fairness path.
+  - `archive/`: historical comparison snapshots and intermediate experiment outputs.
 - `docs/`
   - Project documentation and report assets.
   - `justification.md`: hardcoded value justification.
-  - `refactor_log_2026-04-08.md`: refactor record and parity verification.
   - `system_evolution_log_2026-04-10.md`: consolidated end-to-end change history from the original leakage-era fairness setup to the current reportable pipeline.
-  - `report_language_pack_soft_primary.md`: ready-to-paste report wording for soft-primary framing.
-  - `results_comparison_evidence.md`: concise evidence summary for output-diff based reporting.
-  - `imputer_calibration_evidence.md`: probability-quality evidence summary for imputer calibration.
-  - `fairness_delta_gap_closure.md`: focused fairness delta summary for the gap-closure round.
   - `fix_log_2026-04-10.md`: post-review fix log for MDP and fairness default corrections.
+  - `report_language_pack_soft_primary.md`: ready-to-paste report wording for the current framing.
+  - `archive/`: older reports, intermediate fix notes, and historical evidence write-ups that are kept for traceability but are not the canonical project narrative.
 - `requirements.txt`
   - Python dependencies.
 - `.venv/`
   - Local virtual environment (not committed).
+
+## Current Canonical Artifacts
+
+Read these first if you want the final state of the project rather than historical experiments:
+
+- `outputs/results.json`
+- `docs/justification.md`
+- `docs/system_evolution_log_2026-04-10.md`
+- `docs/fix_log_2026-04-10.md`
+
+Important interpretation notes:
+
+- The main deployment architecture is `auto = full_bn primary path + observed_only_bn fallback path`.
+- External Mustafa validation and the main fairness audit primarily exercise the observed-only deployment path because Glucose and FamilyHx are unavailable there.
+- Top-level `fair` in `results.json` means the primary course-facing fairness criterion is met: subgroup `FNR disparity <= 0.15` plus the coverage guardrail.
+- `additional_robustness_stress_test` is stricter than the headline fairness field. It reports supplementary parity-ratio stress testing and may still fail even when top-level `fair = true`.
+- Historical snapshots and intermediate reports have been moved under `docs/archive/` and `outputs/archive/` to reduce confusion about which artifacts are current.
 
 ## Setup (Windows PowerShell)
 
@@ -49,7 +76,19 @@ Run:
 .\.venv\Scripts\python.exe -m src.diabetesguard
 ```
 
-Run with multiple-imputation fairness mode:
+Run with explicit primary-path override:
+
+```powershell
+.\.venv\Scripts\python.exe -m src.diabetesguard --risk-model full_bn
+```
+
+Run with explicit observed-only fallback override:
+
+```powershell
+.\.venv\Scripts\python.exe -m src.diabetesguard --risk-model observed_only_bn
+```
+
+Run with multiple-imputation sensitivity mode:
 
 ```powershell
 .\.venv\Scripts\python.exe -m src.diabetesguard --fairness-mode conditional_multiple_impute --mi-draws 30 --mi-seed 4242
@@ -74,6 +113,12 @@ fixed deployable threshold policy, and reports the claim on untouched final-audi
 uncertainty metadata. The imputation-based fairness modes remain available for sensitivity analysis,
 but they are not the primary reportable path.
 
+The default fairness headline is intentionally course-aligned:
+
+- primary fairness indicator: subgroup `FNR disparity <= 0.15`
+- deployment precondition: minimum subgroup observed-feature coverage guardrail
+- supplementary robustness analysis: parity-ratio stress testing
+
 Train BRFSS non-leaky imputers only:
 
 ```powershell
@@ -87,19 +132,7 @@ This produces:
 - `outputs/imputer_fhx_prior.json` (fallback)
 - `outputs/imputer_calibration_metrics.json`
 
-## Output Comparison Workflow
-
-Compare two pipeline outputs with a stable full-field diff:
-
-```powershell
-.\.venv\Scripts\python.exe tools\compare_results_json.py --baseline outputs\results_baseline_before_conditional_imputation.json --current outputs\results.json --out outputs\results_diff_baseline_vs_current.json
-```
-
-Compare previous round vs current round:
-
-```powershell
-.\.venv\Scripts\python.exe tools\compare_results_json.py --baseline outputs\results_refactor_conditional_imputation.json --current outputs\results.json --out outputs\results_diff_prev_vs_current.json
-```
+Use these only when you explicitly want the imputation sensitivity layer. They are not required for the main reportable evaluation path.
 
 ## Refactor Notes
 

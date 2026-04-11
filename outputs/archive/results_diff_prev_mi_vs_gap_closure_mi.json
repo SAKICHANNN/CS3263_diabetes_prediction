@@ -1,0 +1,733 @@
+{
+  "baseline_file": "outputs\\results_mi_round_current_run2.json",
+  "current_file": "outputs\\results_gap_closure_mi_run2.json",
+  "added": [
+    [
+      "fairness",
+      "imputer_covariates"
+    ],
+    [
+      "fairness",
+      "mi_config",
+      "fhx_estimator"
+    ],
+    [
+      "fairness",
+      "mi_config",
+      "imputer_covariates"
+    ],
+    [
+      "fairness",
+      "mode_comparison",
+      "conditional_multiple_impute",
+      "imputer_covariates"
+    ],
+    [
+      "fairness",
+      "mode_comparison",
+      "conditional_multiple_impute",
+      "mi_config",
+      "fhx_estimator"
+    ],
+    [
+      "fairness",
+      "mode_comparison",
+      "conditional_multiple_impute",
+      "mi_config",
+      "imputer_covariates"
+    ],
+    [
+      "fairness",
+      "mode_comparison",
+      "conditional_soft_impute",
+      "imputer_covariates"
+    ]
+  ],
+  "removed": [],
+  "changed": [
+    {
+      "path": "fairness.fnr_disparity",
+      "baseline": 0.5333,
+      "current": 0.5493
+    },
+    {
+      "path": "fairness.groups.Middle_Male.fn",
+      "baseline": 3.933,
+      "current": 3.6
+    },
+    {
+      "path": "fairness.groups.Middle_Male.fnr",
+      "baseline": 0.1573,
+      "current": 0.144
+    },
+    {
+      "path": "fairness.groups.Middle_Male.fp",
+      "baseline": 15.133,
+      "current": 15.333
+    },
+    {
+      "path": "fairness.groups.Middle_Male.fpr",
+      "baseline": 0.6053,
+      "current": 0.6133
+    },
+    {
+      "path": "fairness.groups.Middle_Male.tn",
+      "baseline": 9.867,
+      "current": 9.667
+    },
+    {
+      "path": "fairness.groups.Middle_Male.tp",
+      "baseline": 21.067,
+      "current": 21.4
+    },
+    {
+      "path": "fairness.groups.Senior_Mixed.fn",
+      "baseline": 1.867,
+      "current": 1.667
+    },
+    {
+      "path": "fairness.groups.Senior_Mixed.fnr",
+      "baseline": 0.0747,
+      "current": 0.0667
+    },
+    {
+      "path": "fairness.groups.Senior_Mixed.fp",
+      "baseline": 20.9,
+      "current": 20.933
+    },
+    {
+      "path": "fairness.groups.Senior_Mixed.fpr",
+      "baseline": 0.836,
+      "current": 0.8373
+    },
+    {
+      "path": "fairness.groups.Senior_Mixed.tn",
+      "baseline": 4.1,
+      "current": 4.067
+    },
+    {
+      "path": "fairness.groups.Senior_Mixed.tp",
+      "baseline": 23.133,
+      "current": 23.333
+    },
+    {
+      "path": "fairness.groups.Young_Female.fn",
+      "baseline": 15.133,
+      "current": 15.333
+    },
+    {
+      "path": "fairness.groups.Young_Female.fnr",
+      "baseline": 0.6053,
+      "current": 0.6133
+    },
+    {
+      "path": "fairness.groups.Young_Female.fp",
+      "baseline": 4.1,
+      "current": 3.9
+    },
+    {
+      "path": "fairness.groups.Young_Female.fpr",
+      "baseline": 0.164,
+      "current": 0.156
+    },
+    {
+      "path": "fairness.groups.Young_Female.tn",
+      "baseline": 20.9,
+      "current": 21.1
+    },
+    {
+      "path": "fairness.groups.Young_Female.tp",
+      "baseline": 9.867,
+      "current": 9.667
+    },
+    {
+      "path": "fairness.mi_intervals.fnr_disparity.max",
+      "baseline": 0.72,
+      "current": 0.8
+    },
+    {
+      "path": "fairness.mi_intervals.fnr_disparity.mean",
+      "baseline": 0.5333,
+      "current": 0.5493
+    },
+    {
+      "path": "fairness.mi_intervals.fnr_disparity.q975",
+      "baseline": 0.72,
+      "current": 0.742
+    },
+    {
+      "path": "fairness.mi_intervals.fnr_disparity.std",
+      "baseline": 0.1036,
+      "current": 0.1061
+    },
+    {
+      "path": "fairness.mi_intervals.groups.Middle_Male.fnr.mean",
+      "baseline": 0.1573,
+      "current": 0.144
+    },
+    {
+      "path": "fairness.mi_intervals.groups.Middle_Male.fnr.std",
+      "baseline": 0.0638,
+      "current": 0.0661
+    },
+    {
+      "path": "fairness.mi_intervals.groups.Middle_Male.fpr.mean",
+      "baseline": 0.6053,
+      "current": 0.6133
+    },
+    {
+      "path": "fairness.mi_intervals.groups.Middle_Male.fpr.min",
+      "baseline": 0.44,
+      "current": 0.48
+    },
+    {
+      "path": "fairness.mi_intervals.groups.Middle_Male.fpr.q025",
+      "baseline": 0.469,
+      "current": 0.48
+    },
+    {
+      "path": "fairness.mi_intervals.groups.Middle_Male.fpr.std",
+      "baseline": 0.0845,
+      "current": 0.0745
+    },
+    {
+      "path": "fairness.mi_intervals.groups.Senior_Mixed.fnr.max",
+      "baseline": 0.2,
+      "current": 0.16
+    },
+    {
+      "path": "fairness.mi_intervals.groups.Senior_Mixed.fnr.mean",
+      "baseline": 0.0747,
+      "current": 0.0667
+    },
+    {
+      "path": "fairness.mi_intervals.groups.Senior_Mixed.fnr.q975",
+      "baseline": 0.171,
+      "current": 0.16
+    },
+    {
+      "path": "fairness.mi_intervals.groups.Senior_Mixed.fnr.std",
+      "baseline": 0.0467,
+      "current": 0.0437
+    },
+    {
+      "path": "fairness.mi_intervals.groups.Senior_Mixed.fpr.mean",
+      "baseline": 0.836,
+      "current": 0.8373
+    },
+    {
+      "path": "fairness.mi_intervals.groups.Senior_Mixed.fpr.std",
+      "baseline": 0.0802,
+      "current": 0.082
+    },
+    {
+      "path": "fairness.mi_intervals.groups.Young_Female.fnr.max",
+      "baseline": 0.76,
+      "current": 0.8
+    },
+    {
+      "path": "fairness.mi_intervals.groups.Young_Female.fnr.mean",
+      "baseline": 0.6053,
+      "current": 0.6133
+    },
+    {
+      "path": "fairness.mi_intervals.groups.Young_Female.fnr.q975",
+      "baseline": 0.76,
+      "current": 0.771
+    },
+    {
+      "path": "fairness.mi_intervals.groups.Young_Female.fnr.std",
+      "baseline": 0.0914,
+      "current": 0.0959
+    },
+    {
+      "path": "fairness.mi_intervals.groups.Young_Female.fpr.mean",
+      "baseline": 0.164,
+      "current": 0.156
+    },
+    {
+      "path": "fairness.mi_intervals.groups.Young_Female.fpr.q025",
+      "baseline": 0.069,
+      "current": 0.04
+    },
+    {
+      "path": "fairness.mi_intervals.groups.Young_Female.fpr.std",
+      "baseline": 0.0684,
+      "current": 0.07
+    },
+    {
+      "path": "fairness.mi_summary.fnr_disparity.max",
+      "baseline": 0.72,
+      "current": 0.8
+    },
+    {
+      "path": "fairness.mi_summary.fnr_disparity.mean",
+      "baseline": 0.5333,
+      "current": 0.5493
+    },
+    {
+      "path": "fairness.mi_summary.fnr_disparity.q975",
+      "baseline": 0.72,
+      "current": 0.742
+    },
+    {
+      "path": "fairness.mi_summary.fnr_disparity.std",
+      "baseline": 0.1036,
+      "current": 0.1061
+    },
+    {
+      "path": "fairness.mi_summary.groups.Middle_Male.fnr.mean",
+      "baseline": 0.1573,
+      "current": 0.144
+    },
+    {
+      "path": "fairness.mi_summary.groups.Middle_Male.fnr.std",
+      "baseline": 0.0638,
+      "current": 0.0661
+    },
+    {
+      "path": "fairness.mi_summary.groups.Middle_Male.fpr.mean",
+      "baseline": 0.6053,
+      "current": 0.6133
+    },
+    {
+      "path": "fairness.mi_summary.groups.Middle_Male.fpr.min",
+      "baseline": 0.44,
+      "current": 0.48
+    },
+    {
+      "path": "fairness.mi_summary.groups.Middle_Male.fpr.q025",
+      "baseline": 0.469,
+      "current": 0.48
+    },
+    {
+      "path": "fairness.mi_summary.groups.Middle_Male.fpr.std",
+      "baseline": 0.0845,
+      "current": 0.0745
+    },
+    {
+      "path": "fairness.mi_summary.groups.Senior_Mixed.fnr.max",
+      "baseline": 0.2,
+      "current": 0.16
+    },
+    {
+      "path": "fairness.mi_summary.groups.Senior_Mixed.fnr.mean",
+      "baseline": 0.0747,
+      "current": 0.0667
+    },
+    {
+      "path": "fairness.mi_summary.groups.Senior_Mixed.fnr.q975",
+      "baseline": 0.171,
+      "current": 0.16
+    },
+    {
+      "path": "fairness.mi_summary.groups.Senior_Mixed.fnr.std",
+      "baseline": 0.0467,
+      "current": 0.0437
+    },
+    {
+      "path": "fairness.mi_summary.groups.Senior_Mixed.fpr.mean",
+      "baseline": 0.836,
+      "current": 0.8373
+    },
+    {
+      "path": "fairness.mi_summary.groups.Senior_Mixed.fpr.std",
+      "baseline": 0.0802,
+      "current": 0.082
+    },
+    {
+      "path": "fairness.mi_summary.groups.Young_Female.fnr.max",
+      "baseline": 0.76,
+      "current": 0.8
+    },
+    {
+      "path": "fairness.mi_summary.groups.Young_Female.fnr.mean",
+      "baseline": 0.6053,
+      "current": 0.6133
+    },
+    {
+      "path": "fairness.mi_summary.groups.Young_Female.fnr.q975",
+      "baseline": 0.76,
+      "current": 0.771
+    },
+    {
+      "path": "fairness.mi_summary.groups.Young_Female.fnr.std",
+      "baseline": 0.0914,
+      "current": 0.0959
+    },
+    {
+      "path": "fairness.mi_summary.groups.Young_Female.fpr.mean",
+      "baseline": 0.164,
+      "current": 0.156
+    },
+    {
+      "path": "fairness.mi_summary.groups.Young_Female.fpr.q025",
+      "baseline": 0.069,
+      "current": 0.04
+    },
+    {
+      "path": "fairness.mi_summary.groups.Young_Female.fpr.std",
+      "baseline": 0.0684,
+      "current": 0.07
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.fnr_disparity",
+      "baseline": 0.5333,
+      "current": 0.5493
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.groups.Middle_Male.fn",
+      "baseline": 3.933,
+      "current": 3.6
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.groups.Middle_Male.fnr",
+      "baseline": 0.1573,
+      "current": 0.144
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.groups.Middle_Male.fp",
+      "baseline": 15.133,
+      "current": 15.333
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.groups.Middle_Male.fpr",
+      "baseline": 0.6053,
+      "current": 0.6133
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.groups.Middle_Male.tn",
+      "baseline": 9.867,
+      "current": 9.667
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.groups.Middle_Male.tp",
+      "baseline": 21.067,
+      "current": 21.4
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.groups.Senior_Mixed.fn",
+      "baseline": 1.867,
+      "current": 1.667
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.groups.Senior_Mixed.fnr",
+      "baseline": 0.0747,
+      "current": 0.0667
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.groups.Senior_Mixed.fp",
+      "baseline": 20.9,
+      "current": 20.933
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.groups.Senior_Mixed.fpr",
+      "baseline": 0.836,
+      "current": 0.8373
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.groups.Senior_Mixed.tn",
+      "baseline": 4.1,
+      "current": 4.067
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.groups.Senior_Mixed.tp",
+      "baseline": 23.133,
+      "current": 23.333
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.groups.Young_Female.fn",
+      "baseline": 15.133,
+      "current": 15.333
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.groups.Young_Female.fnr",
+      "baseline": 0.6053,
+      "current": 0.6133
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.groups.Young_Female.fp",
+      "baseline": 4.1,
+      "current": 3.9
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.groups.Young_Female.fpr",
+      "baseline": 0.164,
+      "current": 0.156
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.groups.Young_Female.tn",
+      "baseline": 20.9,
+      "current": 21.1
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.groups.Young_Female.tp",
+      "baseline": 9.867,
+      "current": 9.667
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_intervals.fnr_disparity.max",
+      "baseline": 0.72,
+      "current": 0.8
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_intervals.fnr_disparity.mean",
+      "baseline": 0.5333,
+      "current": 0.5493
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_intervals.fnr_disparity.q975",
+      "baseline": 0.72,
+      "current": 0.742
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_intervals.fnr_disparity.std",
+      "baseline": 0.1036,
+      "current": 0.1061
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_intervals.groups.Middle_Male.fnr.mean",
+      "baseline": 0.1573,
+      "current": 0.144
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_intervals.groups.Middle_Male.fnr.std",
+      "baseline": 0.0638,
+      "current": 0.0661
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_intervals.groups.Middle_Male.fpr.mean",
+      "baseline": 0.6053,
+      "current": 0.6133
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_intervals.groups.Middle_Male.fpr.min",
+      "baseline": 0.44,
+      "current": 0.48
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_intervals.groups.Middle_Male.fpr.q025",
+      "baseline": 0.469,
+      "current": 0.48
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_intervals.groups.Middle_Male.fpr.std",
+      "baseline": 0.0845,
+      "current": 0.0745
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_intervals.groups.Senior_Mixed.fnr.max",
+      "baseline": 0.2,
+      "current": 0.16
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_intervals.groups.Senior_Mixed.fnr.mean",
+      "baseline": 0.0747,
+      "current": 0.0667
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_intervals.groups.Senior_Mixed.fnr.q975",
+      "baseline": 0.171,
+      "current": 0.16
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_intervals.groups.Senior_Mixed.fnr.std",
+      "baseline": 0.0467,
+      "current": 0.0437
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_intervals.groups.Senior_Mixed.fpr.mean",
+      "baseline": 0.836,
+      "current": 0.8373
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_intervals.groups.Senior_Mixed.fpr.std",
+      "baseline": 0.0802,
+      "current": 0.082
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_intervals.groups.Young_Female.fnr.max",
+      "baseline": 0.76,
+      "current": 0.8
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_intervals.groups.Young_Female.fnr.mean",
+      "baseline": 0.6053,
+      "current": 0.6133
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_intervals.groups.Young_Female.fnr.q975",
+      "baseline": 0.76,
+      "current": 0.771
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_intervals.groups.Young_Female.fnr.std",
+      "baseline": 0.0914,
+      "current": 0.0959
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_intervals.groups.Young_Female.fpr.mean",
+      "baseline": 0.164,
+      "current": 0.156
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_intervals.groups.Young_Female.fpr.q025",
+      "baseline": 0.069,
+      "current": 0.04
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_intervals.groups.Young_Female.fpr.std",
+      "baseline": 0.0684,
+      "current": 0.07
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_summary.fnr_disparity.max",
+      "baseline": 0.72,
+      "current": 0.8
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_summary.fnr_disparity.mean",
+      "baseline": 0.5333,
+      "current": 0.5493
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_summary.fnr_disparity.q975",
+      "baseline": 0.72,
+      "current": 0.742
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_summary.fnr_disparity.std",
+      "baseline": 0.1036,
+      "current": 0.1061
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_summary.groups.Middle_Male.fnr.mean",
+      "baseline": 0.1573,
+      "current": 0.144
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_summary.groups.Middle_Male.fnr.std",
+      "baseline": 0.0638,
+      "current": 0.0661
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_summary.groups.Middle_Male.fpr.mean",
+      "baseline": 0.6053,
+      "current": 0.6133
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_summary.groups.Middle_Male.fpr.min",
+      "baseline": 0.44,
+      "current": 0.48
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_summary.groups.Middle_Male.fpr.q025",
+      "baseline": 0.469,
+      "current": 0.48
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_summary.groups.Middle_Male.fpr.std",
+      "baseline": 0.0845,
+      "current": 0.0745
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_summary.groups.Senior_Mixed.fnr.max",
+      "baseline": 0.2,
+      "current": 0.16
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_summary.groups.Senior_Mixed.fnr.mean",
+      "baseline": 0.0747,
+      "current": 0.0667
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_summary.groups.Senior_Mixed.fnr.q975",
+      "baseline": 0.171,
+      "current": 0.16
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_summary.groups.Senior_Mixed.fnr.std",
+      "baseline": 0.0467,
+      "current": 0.0437
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_summary.groups.Senior_Mixed.fpr.mean",
+      "baseline": 0.836,
+      "current": 0.8373
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_summary.groups.Senior_Mixed.fpr.std",
+      "baseline": 0.0802,
+      "current": 0.082
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_summary.groups.Young_Female.fnr.max",
+      "baseline": 0.76,
+      "current": 0.8
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_summary.groups.Young_Female.fnr.mean",
+      "baseline": 0.6053,
+      "current": 0.6133
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_summary.groups.Young_Female.fnr.q975",
+      "baseline": 0.76,
+      "current": 0.771
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_summary.groups.Young_Female.fnr.std",
+      "baseline": 0.0914,
+      "current": 0.0959
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_summary.groups.Young_Female.fpr.mean",
+      "baseline": 0.164,
+      "current": 0.156
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_summary.groups.Young_Female.fpr.q025",
+      "baseline": 0.069,
+      "current": 0.04
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_multiple_impute.mi_summary.groups.Young_Female.fpr.std",
+      "baseline": 0.0684,
+      "current": 0.07
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_soft_impute.groups.Middle_Male.fn",
+      "baseline": 0,
+      "current": 1
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_soft_impute.groups.Middle_Male.fnr",
+      "baseline": 0.0,
+      "current": 0.04
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_soft_impute.groups.Middle_Male.fp",
+      "baseline": 19,
+      "current": 18
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_soft_impute.groups.Middle_Male.fpr",
+      "baseline": 0.76,
+      "current": 0.72
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_soft_impute.groups.Middle_Male.tn",
+      "baseline": 6,
+      "current": 7
+    },
+    {
+      "path": "fairness.mode_comparison.conditional_soft_impute.groups.Middle_Male.tp",
+      "baseline": 25,
+      "current": 24
+    }
+  ],
+  "same_count": 828,
+  "changed_count": 136,
+  "added_count": 7,
+  "removed_count": 0
+}
