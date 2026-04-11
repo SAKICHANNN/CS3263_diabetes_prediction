@@ -112,10 +112,11 @@ The coordinator still contains explicit project design choices:
 
 - the utility table over `DoNothing`, `MonitorHome`, `SeeGP`, and `SeeDoctor` is hand-designed
 - user-constraint adjustments for cost, time, and low confidence are hand-designed
-- urgency tier boundaries now use a learned-policy-with-fallback design:
-  - candidate thresholds are learned on a disjoint Pima holdout calibration split
-  - they are adopted only if they pass a calibration stability guardrail
-  - otherwise the runtime falls back to the default `[0.20, 0.40, 0.65]`
+- urgency tier boundaries now use a conservative learned-policy design:
+  - candidate thresholds are searched only in a conservative neighbourhood around the original `[0.20, 0.40, 0.65]`
+  - candidates are compared against the default under repeated stratified out-of-sample evaluation on the Pima holdout
+  - a learned candidate is adopted only if it matches or exceeds the default on repeated-CV mean accuracy, balanced accuracy, and specificity, and then wins on higher average selected expected utility
+  - on the current run the selected thresholds are `[0.20, 0.40, 0.55]`
 
 What is important about the current implementation:
 
@@ -130,7 +131,7 @@ Interpretation:
 - the utility table is still expert-designed rather than estimated from real treatment-outcome data
 - but the current coordinator is methodologically stronger than the earlier hardcoded-only version because:
   - it no longer discards all probability mass near a cutoff
-  - its active urgency thresholds can now be selected by a split-aware calibration procedure with conservative fallback
+  - its active urgency thresholds now have to beat the default under repeated out-of-sample comparison rather than winning on a single noisy split
 
 ## 6. MDP Follow-Up Layer
 

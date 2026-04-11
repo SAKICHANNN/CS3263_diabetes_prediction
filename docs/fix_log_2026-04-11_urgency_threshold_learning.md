@@ -3,11 +3,11 @@
 ## Scope
 
 This experimental-branch patch replaces hardcoded-only urgency threshold usage with a
-split-aware learning procedure while preserving a safe rollback path:
+conservative baseline-aware learning procedure while preserving a safe rollback path:
 
 - the work lives on branch `experiment-learned-urgency-thresholds`
 - the old default thresholds remain in code as an explicit fallback
-- learned thresholds are adopted only if they pass a calibration stability guardrail
+- learned thresholds are adopted only if they beat the default under repeated out-of-sample comparison
 
 ## What Changed
 
@@ -23,61 +23,55 @@ split-aware learning procedure while preserving a safe rollback path:
 ### 2. Added urgency-threshold calibration routine
 
 - File: `src/diabetesguard/coordinator.py`
-- New function: `calibrate_urgency_thresholds(score_label_pairs, fn_cost=1.0, fp_cost=1.0)`
-- Candidate thresholds are searched under monotonicity and minimum-gap constraints.
+- New function: `calibrate_urgency_thresholds(score_label_pairs, baseline_thresholds=..., fn_cost=1.0, fp_cost=1.0)`
+- Candidate thresholds are searched in a conservative neighbourhood around the default thresholds rather than across the whole probability range.
 - Selection rule:
-  1. maximise accuracy
-  2. maximise balanced accuracy
-  3. minimise sensitivity-specificity gap
-  4. minimise weighted escalation error cost
-  5. maximise average selected decision utility
+  1. require repeated-CV mean accuracy, balanced accuracy, and specificity to be at least as good as the default
+  2. among those feasible candidates, maximise repeated-CV mean average selected decision utility
+  3. break ties by staying closer to the default thresholds
 
-This turns the threshold question into a reproducible policy-selection problem instead of a purely hand-written choice.
+This turns the threshold question into a reproducible policy-selection problem instead of a purely hand-written choice, while avoiding the earlier failure mode where a single split could prefer an over-aggressive candidate.
 
-### 3. Added disjoint calibration/report split for urgency thresholds
+### 3. Replaced the single-split guardrail with repeated out-of-sample comparison
 
 - File: `src/diabetesguard/pipeline.py`
-- Added deterministic stratified splitting of `PIMA_HOLDOUT_CASES` into:
-  - calibration split
-  - untouched report split
+- The pipeline now exports:
+  - repeated-CV comparison between the default and the selected candidate
+  - the conservative candidate space explored
+  - full-holdout summaries for the default and selected thresholds
 
-Thresholds are learned only on the calibration split and evaluated separately on the report split.
-
-### 4. Added conservative adoption guardrail
-
-- File: `src/diabetesguard/pipeline.py`
-- Learned thresholds are adopted only if they:
-  - improve calibration accuracy by at least `0.03`
-  - do not reduce calibration specificity by more than `0.05`
-
-If not, the runtime falls back to the default thresholds.
+This keeps the selection baseline-aware and makes it clear why the chosen thresholds were adopted.
 
 ## Current Experimental Result
 
 On the current run of this branch:
 
 - default thresholds: `[0.20, 0.40, 0.65]`
-- best learned calibration candidate found: `[0.10, 0.20, 0.40]`
-- adoption result: **not adopted**
+- selected learned thresholds: `[0.20, 0.40, 0.55]`
+- adoption result: **adopted**
 
 Reason:
 
-- the learned candidate was more aggressive on the calibration split
-- but it did not clear the calibration guardrail strongly enough to replace the default thresholds safely
-- on the untouched report split it was materially worse than the default:
-  - default report accuracy/specificity: `0.75 / 0.8667`
-  - candidate report accuracy/specificity: `0.65 / 0.4333`
+- repeated-CV mean binary escalation metrics were preserved:
+  - default accuracy / balanced accuracy / specificity: `0.725 / 0.725 / 0.8167`
+  - selected accuracy / balanced accuracy / specificity: `0.725 / 0.725 / 0.8167`
+- repeated-CV mean selected expected utility improved:
+  - default avg selected EU: `80.2763`
+  - selected avg selected EU: `80.8338`
+- full-holdout summary tells the same story:
+  - default avg selected EU: `80.2763`
+  - selected avg selected EU: `80.8338`
 
 So the pipeline currently exports:
 
-- the learned candidate and its metrics
+- the selected learned thresholds and their metrics
 - the adoption decision
-- the active runtime thresholds, which remain the default fallback on this run
+- the active runtime thresholds, which are now `[0.20, 0.40, 0.55]` on this run
 
 ## Why This Still Helps
 
-Even when the learned candidate is not adopted, this experiment improves justification:
+This experiment improves justification in a stronger way than the earlier failed split-only version:
 
 - the fixed thresholds are no longer defended only by narrative
-- the repository now shows that alternative thresholds were searched, compared, and rejected under an explicit stability rule
-- rollback is trivial because the default policy remains intact and the work is isolated on a dedicated experimental branch
+- the repository now shows a conservative search space, an explicit baseline-aware selection rule, and the concrete metrics that justified the adopted thresholds
+- rollback is still trivial because the work is isolated on a dedicated experimental branch

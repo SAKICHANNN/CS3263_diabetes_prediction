@@ -38,7 +38,7 @@ not the main reportable fairness or deployment path.
   - `fix_log_2026-04-11_code_review_fixes.md`: earlier code-review fixes on this branch
   - `fix_log_2026-04-11_final_submission_alignment.md`: final submission alignment fixes
   - `fix_log_2026-04-11_layer_alignment_and_standard_semantics.md`: layer-alignment and semantics fixes
-  - `fix_log_2026-04-11_urgency_threshold_learning.md`: learned urgency-threshold experiment with default fallback guardrail
+  - `fix_log_2026-04-11_urgency_threshold_learning.md`: conservative learned urgency-threshold selection and adopted threshold update
   - `report_language_pack_soft_primary.md`: report wording aligned to the current fairness framing
 
 ## Current Canonical Artifacts
@@ -59,7 +59,7 @@ Read these first if you want the final current-state story rather than historica
 - External Mustafa validation primarily exercises the observed-only deployment pathway because `Glucose` and `FamilyHx` are unavailable there.
 - Complete-evidence reference performance is exported separately in `internal_complete_evidence_metrics` and should not be conflated with external partial-observation results.
 - Runtime classification thresholds are not a single universal hardcoded `0.40`. Each diagnostic variant uses a validation-selected threshold exported in `results.json`.
-- Urgency tier thresholds are now treated as learned project-policy thresholds with conservative fallback. The pipeline searches candidate thresholds on a disjoint Pima holdout calibration split, checks them against a calibration stability guardrail, and falls back to the default `[0.20, 0.40, 0.65]` if the learned candidate is not clearly better.
+- Urgency tier thresholds are now treated as learned project-policy thresholds with conservative baseline-aware selection. The pipeline searches a conservative neighbourhood around `[0.20, 0.40, 0.65]`, compares candidates against the default under repeated stratified out-of-sample evaluation on the Pima holdout, and only adopts a learned candidate if it preserves the default binary escalation metrics while improving average selected policy utility. The current selected thresholds are `[0.20, 0.40, 0.55]` in `results.json`.
 - `primary_fairness_pass` is the canonical course-facing fairness field in `results.json`. The older `fair` field is retained as a backward-compatible alias.
 - `primary_fairness_pass` means the project's audited BRFSS age-group criterion is met on `Young_Mixed`, `Middle_Mixed`, and `Senior_Mixed`: mean subgroup `FNR disparity <= 0.15` plus the minimum observed-feature coverage guardrail.
 - `additional_robustness_stress_test` is stricter than the headline fairness field. It reports supplementary parity-ratio stress testing and may fail even when top-level `fair = true`.

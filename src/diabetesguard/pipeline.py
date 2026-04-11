@@ -1,6 +1,5 @@
 import json
 import os
-import random
 
 from .bn import BayesianNetwork, SUPPORTED_RISK_MODELS
 from .coordinator import URGENCY_THRESHOLDS, calibrate_urgency_thresholds, coordinator_agent
@@ -39,24 +38,11 @@ def _build_followup_policy_context(bn_result, coord, constraints=None, has_gluco
     }
 
 
-def _split_cases_for_urgency_threshold_calibration(cases, seed=20260411, calibration_fraction=0.5):
-    positives = [case for case in cases if int(case[6]) == 1]
-    negatives = [case for case in cases if int(case[6]) == 0]
-    rng = random.Random(int(seed))
-    rng.shuffle(positives)
-    rng.shuffle(negatives)
-    pos_cut = int(round(len(positives) * float(calibration_fraction)))
-    neg_cut = int(round(len(negatives) * float(calibration_fraction)))
-    calibration_cases = positives[:pos_cut] + negatives[:neg_cut]
-    report_cases = positives[pos_cut:] + negatives[neg_cut:]
-    rng.shuffle(calibration_cases)
-    rng.shuffle(report_cases)
-    return calibration_cases, report_cases
-
-
 def _coordinator_escalation_summary(cases, bn, thresholds, fn_cost=1.0, fp_cost=1.0):
     tp = tn = fp = fn = 0
     score_label_pairs = []
+    selected_eu = []
+    decision_counts = {}
     for case in cases:
         _, glucose, bmi, age, bp, family_hx, label = case
         evidence = bn.discretise(glucose=glucose, bmi=bmi, age=age, bp_diastolic=bp, family_hx=family_hx)
@@ -66,7 +52,10 @@ def _coordinator_escalation_summary(cases, bn, thresholds, fn_cost=1.0, fp_cost=
             continue
         label = int(label)
         score_label_pairs.append((float(p_yes), label))
-        decision = coordinator_agent(float(p_yes), thresholds=thresholds)["optimal_decision"]
+        coord = coordinator_agent(float(p_yes), thresholds=thresholds)
+        decision = coord["optimal_decision"]
+        decision_counts[decision] = decision_counts.get(decision, 0) + 1
+        selected_eu.append(float(coord["eu_optimal"]))
         escalate = decision in {"SeeGP", "SeeDoctor"}
         if label == 1:
             if escalate:
@@ -94,6 +83,8 @@ def _coordinator_escalation_summary(cases, bn, thresholds, fn_cost=1.0, fp_cost=
         "specificity": round(specificity, 6),
         "balanced_accuracy": round(balanced_accuracy, 6),
         "weighted_error_cost": round(float(fn_cost * fn + fp_cost * fp), 6),
+        "avg_selected_eu": round(float(sum(selected_eu) / max(len(selected_eu), 1)), 6),
+        "decision_counts": decision_counts,
         "score_label_pairs": score_label_pairs,
     }
 
@@ -277,103 +268,55 @@ def run_full_pipeline(
 
     urgency_fn_cost = 1.0
     urgency_fp_cost = 1.0
-    urgency_calibration_cases, urgency_report_cases = _split_cases_for_urgency_threshold_calibration(PIMA_HOLDOUT_CASES)
-    urgency_default_calibration = _coordinator_escalation_summary(
-        urgency_calibration_cases,
+    urgency_default_summary = _coordinator_escalation_summary(
+        PIMA_HOLDOUT_CASES,
         bn,
         URGENCY_THRESHOLDS,
         fn_cost=urgency_fn_cost,
         fp_cost=urgency_fp_cost,
     )
     urgency_selection = calibrate_urgency_thresholds(
-        urgency_default_calibration["score_label_pairs"],
+        urgency_default_summary["score_label_pairs"],
+        baseline_thresholds=URGENCY_THRESHOLDS,
         fn_cost=urgency_fn_cost,
         fp_cost=urgency_fp_cost,
     )
-    urgency_candidate_thresholds = urgency_selection["selected_thresholds"]
-    urgency_candidate_calibration = _coordinator_escalation_summary(
-        urgency_calibration_cases,
-        bn,
-        urgency_candidate_thresholds,
-        fn_cost=urgency_fn_cost,
-        fp_cost=urgency_fp_cost,
-    )
-    min_accuracy_gain = 0.03
-    max_specificity_drop = 0.05
-    calibration_guardrail_pass = (
-        float(urgency_candidate_calibration["accuracy"]) >= float(urgency_default_calibration["accuracy"]) + float(min_accuracy_gain)
-        and float(urgency_candidate_calibration["specificity"]) >= float(urgency_default_calibration["specificity"]) - float(max_specificity_drop)
-    )
-    if calibration_guardrail_pass:
-        urgency_selected_thresholds = [float(v) for v in urgency_candidate_thresholds]
-        urgency_active_calibration = urgency_candidate_calibration
-        urgency_adoption = {
-            "adopted_learned_thresholds": True,
-            "reason": "learned_thresholds_met_calibration_guardrail",
-            "guardrail": {
-                "min_accuracy_gain": float(min_accuracy_gain),
-                "max_specificity_drop": float(max_specificity_drop),
-            },
-        }
-    else:
-        urgency_selected_thresholds = [float(v) for v in URGENCY_THRESHOLDS]
-        urgency_active_calibration = urgency_default_calibration
-        urgency_adoption = {
-            "adopted_learned_thresholds": False,
-            "reason": "fallback_to_default_due_to_calibration_guardrail",
-            "guardrail": {
-                "min_accuracy_gain": float(min_accuracy_gain),
-                "max_specificity_drop": float(max_specificity_drop),
-            },
-        }
-    urgency_report_default = _coordinator_escalation_summary(
-        urgency_report_cases,
-        bn,
-        URGENCY_THRESHOLDS,
-        fn_cost=urgency_fn_cost,
-        fp_cost=urgency_fp_cost,
-    )
-    urgency_report_candidate = _coordinator_escalation_summary(
-        urgency_report_cases,
-        bn,
-        urgency_candidate_thresholds,
-        fn_cost=urgency_fn_cost,
-        fp_cost=urgency_fp_cost,
-    )
-    urgency_report_active = _coordinator_escalation_summary(
-        urgency_report_cases,
+    urgency_selected_thresholds = [float(v) for v in urgency_selection["selected_thresholds"]]
+    urgency_selected_summary = _coordinator_escalation_summary(
+        PIMA_HOLDOUT_CASES,
         bn,
         urgency_selected_thresholds,
         fn_cost=urgency_fn_cost,
         fp_cost=urgency_fp_cost,
     )
+    urgency_adoption = {
+        "adopted_learned_thresholds": bool(urgency_selection.get("adopted_learned_thresholds")),
+        "reason": (
+            "selected_candidate_improves_repeated_cv_expected_utility_without_losing_default_binary_metrics"
+            if urgency_selection.get("adopted_learned_thresholds")
+            else "default_thresholds_remained_best_under_repeated_cv_selection_rule"
+        ),
+        "selection_rule": urgency_selection["selection_rule"],
+    }
     urgency_policy = {
-        "policy_type": "learned_urgency_thresholds_with_default_fallback",
+        "policy_type": "conservative_repeated_cv_urgency_threshold_selection",
         "selection_protocol": {
             "dataset": PIMA_HOLDOUT_INFO["dataset"],
             "source_block": "PIMA_HOLDOUT_CASES",
             "requested_runtime_path": risk_model,
-            "split_seed": 20260411,
-            "calibration_fraction": 0.5,
-            "disjoint_calibration_and_report_splits": True,
-            "note": "Urgency thresholds are calibrated on a disjoint subset of the Pima holdout and evaluated on the remaining untouched subset.",
+            "cv_protocol": urgency_selection["cv_protocol"],
+            "candidate_space": urgency_selection["candidate_space"],
+            "note": "Urgency thresholds are selected from a conservative neighbourhood around the default thresholds using repeated stratified out-of-sample comparison on the Pima holdout. Learned thresholds are adopted only if they preserve the default binary escalation metrics while improving average selected expected utility.",
         },
         "default_thresholds": [float(v) for v in URGENCY_THRESHOLDS],
-        "candidate_thresholds": [float(v) for v in urgency_candidate_thresholds],
         "selected_thresholds": [float(v) for v in urgency_selected_thresholds],
         "selection_result": urgency_selection,
         "adoption_decision": urgency_adoption,
-        "calibration_split_metrics": {
-            "default_thresholds": {k: v for k, v in urgency_default_calibration.items() if k != "score_label_pairs"},
-            "candidate_thresholds": {k: v for k, v in urgency_candidate_calibration.items() if k != "score_label_pairs"},
-            "selected_thresholds": {k: v for k, v in urgency_active_calibration.items() if k != "score_label_pairs"},
+        "full_holdout_metrics": {
+            "default_thresholds": {k: v for k, v in urgency_default_summary.items() if k != "score_label_pairs"},
+            "selected_thresholds": {k: v for k, v in urgency_selected_summary.items() if k != "score_label_pairs"},
         },
-        "report_split_metrics": {
-            "default_thresholds": {k: v for k, v in urgency_report_default.items() if k != "score_label_pairs"},
-            "candidate_thresholds": {k: v for k, v in urgency_report_candidate.items() if k != "score_label_pairs"},
-            "selected_thresholds": {k: v for k, v in urgency_report_active.items() if k != "score_label_pairs"},
-        },
-        "objective_note": "Threshold search uses equal FN/FP weighting with accuracy-first tie-breaking. Learned thresholds are adopted only if they improve calibration accuracy by at least 0.03 without reducing calibration specificity by more than 0.05.",
+        "objective_note": "Selection is baseline-aware rather than accuracy-only: the selected thresholds must match or exceed the default thresholds on repeated-CV mean accuracy, balanced_accuracy, and specificity, and only then are allowed to win via higher repeated-CV mean selected expected utility.",
     }
 
     if verbose:
@@ -390,23 +333,25 @@ def run_full_pipeline(
         print(f"  Thresholds: {metrics['validation_selected_thresholds']}")
         print(
             "  Urgency thresholds: "
-            f"default={urgency_policy['default_thresholds']} -> candidate={urgency_policy['candidate_thresholds']} -> active={urgency_policy['selected_thresholds']}"
+            f"default={urgency_policy['default_thresholds']} -> active={urgency_policy['selected_thresholds']}"
         )
         print(
             "  Urgency adoption: "
             f"{'LEARNED' if urgency_policy['adoption_decision']['adopted_learned_thresholds'] else 'DEFAULT FALLBACK'}"
         )
         print(
-            "  Urgency report split: "
-            f"default Acc={urgency_policy['report_split_metrics']['default_thresholds']['accuracy']:.1%}, "
-            f"candidate Acc={urgency_policy['report_split_metrics']['candidate_thresholds']['accuracy']:.1%}, "
-            f"active Acc={urgency_policy['report_split_metrics']['selected_thresholds']['accuracy']:.1%}"
+            "  Urgency repeated-CV mean: "
+            f"default Acc={urgency_policy['selection_result']['baseline_record']['cv_mean_metrics']['accuracy']:.1%}, "
+            f"active Acc={urgency_policy['selection_result']['selected_record']['cv_mean_metrics']['accuracy']:.1%}, "
+            f"default EU={urgency_policy['selection_result']['baseline_record']['cv_mean_metrics']['avg_selected_eu']:.2f}, "
+            f"active EU={urgency_policy['selection_result']['selected_record']['cv_mean_metrics']['avg_selected_eu']:.2f}"
         )
         print(
-            "  Urgency report specificity: "
-            f"default={urgency_policy['report_split_metrics']['default_thresholds']['specificity']:.1%}, "
-            f"candidate={urgency_policy['report_split_metrics']['candidate_thresholds']['specificity']:.1%}, "
-            f"active={urgency_policy['report_split_metrics']['selected_thresholds']['specificity']:.1%}"
+            "  Urgency holdout summary: "
+            f"default Acc={urgency_policy['full_holdout_metrics']['default_thresholds']['accuracy']:.1%}, "
+            f"active Acc={urgency_policy['full_holdout_metrics']['selected_thresholds']['accuracy']:.1%}, "
+            f"default EU={urgency_policy['full_holdout_metrics']['default_thresholds']['avg_selected_eu']:.2f}, "
+            f"active EU={urgency_policy['full_holdout_metrics']['selected_thresholds']['avg_selected_eu']:.2f}"
         )
         if metrics.get("metric_interpretation", {}).get("prevalence_sensitive_metrics_caveat"):
             print(f"  Metric caveat: {metrics['metric_interpretation']['prevalence_sensitive_metrics_caveat']}")

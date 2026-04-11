@@ -138,7 +138,7 @@ The downstream decision-support stack survives in the final design.
 Surviving behavior:
 
 - [coordinator.py](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/src/diabetesguard/coordinator.py) maps `p_yes` into triage actions and urgency.
-- Urgency thresholds are now searched on disjoint Pima holdout calibration/report splits and adopted only if the learned candidate passes a calibration stability guardrail; otherwise the pipeline falls back to the default thresholds.
+- Urgency thresholds are now selected from a conservative neighbourhood around the default thresholds using repeated stratified out-of-sample comparison on the Pima holdout. The current selected thresholds are `[0.20, 0.40, 0.55]`, adopted because they preserve the default binary escalation metrics while improving average selected expected utility.
 - [mdp.py](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/src/diabetesguard/mdp.py) is used only for `MonitorHome` representative follow-up trajectory generation.
 - The `MonitorHome` follow-up policy is now re-solved per case using upstream continuous risk position, route confidence, and user constraints rather than treating every same-tier case as identical.
 - Abstention now bypasses downstream diagnosis/triage misuse and becomes `RequestMoreEvidence` at the pipeline level.
