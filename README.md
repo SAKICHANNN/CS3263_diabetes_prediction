@@ -39,6 +39,7 @@ not the main reportable fairness or deployment path.
   - `fix_log_2026-04-11_final_submission_alignment.md`: final submission alignment fixes
   - `fix_log_2026-04-11_layer_alignment_and_standard_semantics.md`: layer-alignment and semantics fixes
   - `fix_log_2026-04-11_urgency_threshold_learning.md`: conservative learned urgency-threshold selection and adopted threshold update
+  - `fix_log_2026-04-11_real_case_demo_alignment.md`: real-case-first walkthrough demo alignment
   - `report_language_pack_soft_primary.md`: report wording aligned to the current fairness framing
 
 ## Current Canonical Artifacts
@@ -51,6 +52,7 @@ Read these first if you want the final current-state story rather than historica
 - `docs/fix_log_2026-04-11_final_submission_alignment.md`
 - `docs/fix_log_2026-04-11_layer_alignment_and_standard_semantics.md`
 - `docs/fix_log_2026-04-11_urgency_threshold_learning.md`
+- `docs/fix_log_2026-04-11_real_case_demo_alignment.md`
 - `docs/system_evolution_log_2026-04-10.md`
 
 ## Interpretation Notes
@@ -60,6 +62,7 @@ Read these first if you want the final current-state story rather than historica
 - Complete-evidence reference performance is exported separately in `internal_complete_evidence_metrics` and should not be conflated with external partial-observation results.
 - Runtime classification thresholds are not a single universal hardcoded `0.40`. Each diagnostic variant uses a validation-selected threshold exported in `results.json`.
 - Urgency tier thresholds are now treated as learned project-policy thresholds with conservative baseline-aware selection. The pipeline searches a conservative neighbourhood around `[0.20, 0.40, 0.65]`, compares candidates against the default under repeated stratified out-of-sample evaluation on the Pima holdout, and only adopts a learned candidate if it preserves the default binary escalation metrics while improving average selected policy utility. The current selected thresholds are `[0.20, 0.40, 0.55]` in `results.json`.
+- The walkthrough demo is now real-case-first: `DoNothing / MonitorHome / SeeGP / SeeDoctor` come from real `PimaHoldout` cases, the observed-only fallback example comes from a real `Mustafa` external case, and only the abstention branch remains an explicitly illustrative case because the evaluated datasets do not naturally provide that missing-evidence path as a directly sampled demo row.
 - `primary_fairness_pass` is the canonical course-facing fairness field in `results.json`. The older `fair` field is retained as a backward-compatible alias.
 - `primary_fairness_pass` means the project's audited BRFSS age-group criterion is met on `Young_Mixed`, `Middle_Mixed`, and `Senior_Mixed`: mean subgroup `FNR disparity <= 0.15` plus the minimum observed-feature coverage guardrail.
 - `additional_robustness_stress_test` is stricter than the headline fairness field. It reports supplementary parity-ratio stress testing and may fail even when top-level `fair = true`.

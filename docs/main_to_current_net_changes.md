@@ -142,6 +142,7 @@ Surviving behavior:
 - [mdp.py](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/src/diabetesguard/mdp.py) is used only for `MonitorHome` representative follow-up trajectory generation.
 - The `MonitorHome` follow-up policy is now re-solved per case using upstream continuous risk position, route confidence, and user constraints rather than treating every same-tier case as identical.
 - Abstention now bypasses downstream diagnosis/triage misuse and becomes `RequestMoreEvidence` at the pipeline level.
+- The top-level walkthrough demo is now anchored to real evaluation cases for the main `DoNothing / MonitorHome / SeeGP / SeeDoctor` and observed-only fallback branches, with only the abstention example kept as an explicitly illustrative missing-evidence case.
 
 Net effect:
 

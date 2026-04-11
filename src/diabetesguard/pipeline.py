@@ -1,5 +1,6 @@
 import json
 import os
+from statistics import median
 
 from .bn import BayesianNetwork, SUPPORTED_RISK_MODELS
 from .coordinator import URGENCY_THRESHOLDS, calibrate_urgency_thresholds, coordinator_agent
@@ -87,6 +88,92 @@ def _coordinator_escalation_summary(cases, bn, thresholds, fn_cost=1.0, fp_cost=
         "decision_counts": decision_counts,
         "score_label_pairs": score_label_pairs,
     }
+
+
+def _real_demo_candidate(case, bn, thresholds, constraints=None, source_name=None, source_role=None):
+    case_id, glucose, bmi, age, bp, family_hx, label = case
+    evidence = bn.discretise(glucose=glucose, bmi=bmi, age=age, bp_diastolic=bp, family_hx=family_hx)
+    bn_result = bn.infer(evidence, compute_drivers=False)
+    if bn_result.get("status") == "insufficient_evidence":
+        return None
+    coord = coordinator_agent(bn_result["p_yes"], constraints, thresholds=thresholds)
+    return {
+        "name": f"Real Case - {case_id}",
+        "inputs": (glucose, bmi, age, bp, family_hx),
+        "constraints": constraints,
+        "source_type": "real_case",
+        "source_dataset": source_name,
+        "source_role": source_role,
+        "source_case_id": case_id,
+        "true_label": int(label),
+        "bn_result": bn_result,
+        "coord": coord,
+    }
+
+
+def _pick_median_demo_case(candidates, decision, model_variant=None):
+    filtered = [candidate for candidate in candidates if candidate["coord"]["optimal_decision"] == decision]
+    if model_variant is not None:
+        filtered = [candidate for candidate in filtered if candidate["bn_result"]["model_variant"] == model_variant]
+    if not filtered:
+        return None
+    median_score = median(candidate["bn_result"]["p_yes"] for candidate in filtered)
+    return min(filtered, key=lambda candidate: abs(candidate["bn_result"]["p_yes"] - median_score))
+
+
+def _build_demo_cases(bn, urgency_thresholds):
+    pima_candidates = [
+        _real_demo_candidate(
+            case,
+            bn,
+            urgency_thresholds,
+            source_name=PIMA_HOLDOUT_INFO["dataset"],
+            source_role=PIMA_HOLDOUT_INFO["evaluation_role"],
+        )
+        for case in PIMA_HOLDOUT_CASES
+    ]
+    pima_candidates = [candidate for candidate in pima_candidates if candidate is not None]
+    primary_candidates = [
+        _real_demo_candidate(
+            case,
+            bn,
+            urgency_thresholds,
+            source_name=PRIMARY_EVAL_INFO["dataset"],
+            source_role=PRIMARY_EVAL_INFO["evaluation_role"],
+        )
+        for case in PRIMARY_EVAL_CASES
+    ]
+    primary_candidates = [candidate for candidate in primary_candidates if candidate is not None]
+
+    demo_cases = []
+    for decision in ("DoNothing", "MonitorHome", "SeeGP", "SeeDoctor"):
+        candidate = _pick_median_demo_case(pima_candidates, decision, model_variant="full_bn")
+        if candidate is not None:
+            candidate = dict(candidate)
+            candidate["name"] = f"Real Holdout Case - {decision} ({candidate['source_case_id']})"
+            demo_cases.append(candidate)
+
+    observed_only_candidate = _pick_median_demo_case(primary_candidates, "MonitorHome", model_variant="observed_only_bn")
+    if observed_only_candidate is not None:
+        observed_only_candidate = dict(observed_only_candidate)
+        observed_only_candidate["name"] = f"Real External Observed-Only Case ({observed_only_candidate['source_case_id']})"
+        demo_cases.append(observed_only_candidate)
+
+    demo_cases.append(
+        {
+            "name": "Illustrative Abstention Case",
+            "inputs": (130, 33.0, 40, None, True),
+            "constraints": {"low_confidence": True},
+            "source_type": "illustrative_case",
+            "source_dataset": None,
+            "source_role": "illustrative_walkthrough_only",
+            "source_case_id": None,
+            "true_label": None,
+            "bn_result": None,
+            "coord": None,
+        }
+    )
+    return demo_cases
 
 
 def build_validation_policy_metadata(metrics_block, scope="primary_validation", reference_role="requested_runtime_path"):
@@ -599,26 +686,32 @@ def run_full_pipeline(
         print("[Demo] Patient Pipeline Walkthroughs")
         print("-" * 65)
 
-    demo_patients = [
-        ("Alice, 28F - Low risk", 88, 22.5, 28, 70, False, None),
-        ("Mia, 35F - MonitorHome follow-up", 100, 26.0, 35, 78, True, None),
-        ("Noah, 42M - Observed-only MonitorHome", None, 29.5, 42, 82, None, None),
-        ("Bob, 45M - Moderate risk", 115, 30.5, 45, 82, False, None),
-        ("Carol, 52F - High risk", 135, 35.0, 52, 86, True, {"cost_sensitive": True}),
-        ("David, 60M - Critical", 158, 38.5, 60, 94, True, None),
-        ("Eve - Partial data (no BP)", 130, 33.0, 40, None, True, {"low_confidence": True}),
-    ]
+    demo_patients = _build_demo_cases(bn, urgency_selected_thresholds)
 
     demo_results = {}
-    for name, g, b, a, bp, fh, constraints in demo_patients:
+    for demo_case in demo_patients:
+        name = demo_case["name"]
+        g, b, a, bp, fh = demo_case["inputs"]
+        constraints = demo_case["constraints"]
         if verbose:
             print(f"\n{'='*60}")
             print(f"  PATIENT: {name}")
             print(f"{'='*60}")
             print(f"  Inputs: Glucose={g}, BMI={b}, Age={a}, BP={bp}, FamilyHx={fh}")
+            if demo_case["source_type"] == "real_case":
+                print(
+                    f"  Source: {demo_case['source_dataset']} / {demo_case['source_role']} / "
+                    f"{demo_case['source_case_id']} / TrueLabel={demo_case['true_label']}"
+                )
+            else:
+                print("  Source: Illustrative walkthrough only (not a directly sampled evaluation case)")
 
-        evidence = bn.discretise(glucose=g, bmi=b, age=a, bp_diastolic=bp, family_hx=fh)
-        bn_result = bn.infer(evidence)
+        if demo_case["bn_result"] is not None:
+            evidence = bn.discretise(glucose=g, bmi=b, age=a, bp_diastolic=bp, family_hx=fh)
+            bn_result = bn.infer(evidence)
+        else:
+            evidence = bn.discretise(glucose=g, bmi=b, age=a, bp_diastolic=bp, family_hx=fh)
+            bn_result = bn.infer(evidence)
         if verbose:
             if bn_result.get("status") == "insufficient_evidence":
                 print(
@@ -663,6 +756,11 @@ def run_full_pipeline(
         demo_results[name] = {
             "bn": bn_result,
             "coordinator": coord,
+            "source_type": demo_case["source_type"],
+            "source_dataset": demo_case["source_dataset"],
+            "source_role": demo_case["source_role"],
+            "source_case_id": demo_case["source_case_id"],
+            "true_label": demo_case["true_label"],
             "representative_trajectory": trajectory,
             "trajectory_note": trajectory_bundle["note"],
             "initial_state": trajectory_bundle["initial_state"],
@@ -746,6 +844,11 @@ def run_full_pipeline(
                 "model_variant": v["bn"]["model_variant"],
                 "is_fallback_variant": v["bn"].get("is_fallback_variant"),
                 "route_reason": v["bn"].get("route_reason"),
+                "source_type": v["source_type"],
+                "source_dataset": v["source_dataset"],
+                "source_role": v["source_role"],
+                "source_case_id": v["source_case_id"],
+                "true_label": v["true_label"],
                 "urgency": v["coordinator"]["urgency"],
                 "decision": v["coordinator"]["optimal_decision"],
                 "eu": v["coordinator"]["eu_optimal"],
