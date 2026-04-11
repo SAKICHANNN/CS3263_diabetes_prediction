@@ -470,8 +470,16 @@ def _apply_coverage_guardrail(result, deployment_missingness_audit):
     output = dict(result)
     output["fair_without_coverage_guardrail"] = primary_fnr_meets_target
     output["fair"] = guarded_fair
+    output["primary_fairness_pass"] = guarded_fair
+    output["primary_fairness_pass_without_coverage_guardrail"] = primary_fnr_meets_target
     output["coverage_guardrail"] = guardrail
-    output["supplementary_parity_ratio_pass_without_coverage_guardrail"] = parity_ratio_stress_pass
+    output["supplementary_parity_ratio_stress_test_pass"] = parity_ratio_stress_pass and bool(guardrail["pass"])
+    output["supplementary_parity_ratio_stress_test_pass_without_coverage_guardrail"] = parity_ratio_stress_pass
+    output["fair_semantics"] = {
+        "top_level_fair_field": "primary_fairness_pass",
+        "meaning": "Top-level fair means the primary course-facing fairness target is met: FNR disparity <= project target and the coverage guardrail passes. It does not imply the supplementary parity-ratio stress test also passes.",
+        "supplementary_stress_test_field": "additional_robustness_stress_test.pass",
+    }
     if guardrail.get("applied"):
         output["fairness_claim_rule"] = "primary_fnr_gap_target_and_minimum_group_scoreable_coverage"
     output["fairness_target_context"] = {
@@ -492,8 +500,8 @@ def _apply_coverage_guardrail(result, deployment_missingness_audit):
     }
     output["additional_robustness_stress_test"] = {
         "metric_bundle": "dual_fnr_fpr_parity_ratio_guardrails_with_coverage",
-        "pass": parity_ratio_stress_pass and bool(guardrail["pass"]),
-        "pass_without_coverage_guardrail": parity_ratio_stress_pass,
+        "pass": output["supplementary_parity_ratio_stress_test_pass"],
+        "pass_without_coverage_guardrail": output["supplementary_parity_ratio_stress_test_pass_without_coverage_guardrail"],
         "fnr_parity_ratio": round(float(output.get("fnr_parity_ratio", 0.0)), 4),
         "fpr_parity_ratio": round(float(output.get("fpr_parity_ratio", 0.0)), 4),
         "required_ratio_band_min": round(float(FAIRNESS_MIN_FNR_PARITY_RATIO), 4),
@@ -643,6 +651,11 @@ def evaluate_bn(bn, cases):
     )
     if len(unique_thresholds) == 1:
         metrics["selected_threshold"] = unique_thresholds[0]
+    else:
+        metrics["selected_thresholds_note"] = (
+            "Multiple model variants were used in this evaluation block. Refer to model_variant_counts, "
+            "validation_selected_thresholds, and per_case.threshold for the exact threshold applied to each case."
+        )
     return metrics
 
 

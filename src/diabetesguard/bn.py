@@ -531,6 +531,8 @@ class BayesianNetwork:
             if node == "FamilyHx":
                 counterfactual["_raw_family_hx"] = 0
             cf_p = self.infer(counterfactual, compute_drivers=False, model_variant=selected_variant)["p_yes"]
+            if cf_p is None:
+                continue
             impact = float(baseline_p) - float(cf_p)
             if impact > 0.005:
                 drivers.append(

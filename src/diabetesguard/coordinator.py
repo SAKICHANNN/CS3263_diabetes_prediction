@@ -18,6 +18,10 @@ def risk_tier(p_yes):
 
 
 def coordinator_agent(p_yes, user_constraints=None):
+    if p_yes is None:
+        raise ValueError(
+            "coordinator_agent requires a numeric p_yes. Use the pipeline abstention path when evidence is insufficient."
+        )
     tier = risk_tier(p_yes)
     eu_scores = {}
     for d in DECISIONS:
