@@ -1,6 +1,6 @@
 # Main To Current Net Changes
 
-This document records the **net surviving changes** from branch `main` to the current `experiment-fairness-improvement` state.
+This document records the **net surviving changes** from branch `main` to the current split-aware final state.
 
 Scope rules:
 
@@ -21,7 +21,6 @@ Surviving structure changes:
 - Added [src/diabetesguard/features.py](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/src/diabetesguard/features.py)
 - Added [src/diabetesguard/datasets.py](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/src/diabetesguard/datasets.py)
 - Added [src/diabetesguard/paths.py](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/src/diabetesguard/paths.py)
-- Added [src/diabetesguard/imputation.py](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/src/diabetesguard/imputation.py)
 - Added [src/diabetesguard/__main__.py](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/src/diabetesguard/__main__.py)
 - Added [tools/compare_results_json.py](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/tools/compare_results_json.py)
 - Added [requirements.txt](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/requirements.txt)
@@ -110,28 +109,7 @@ Net effect:
   - course-facing primary fairness pass
   - stricter supplementary robustness audit reported separately
 
-## 6. Imputation
-
-Imputation still exists, but it is no longer the main reportable path.
-
-Surviving behavior in [imputation.py](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/src/diabetesguard/imputation.py):
-
-- Imputers are trained with split-aware calibration and holdout reporting.
-- Artifacts are versioned and calibration-aware.
-- OOD and shift diagnostics are exported.
-- `FamilyHx` handling is explicitly proxy-based.
-
-But the surviving role is limited:
-
-- imputation-based fairness modes are now sensitivity analysis only
-- the main external validation path does not depend on imputation
-- the main fairness claim does not depend on imputation
-
-Net effect:
-
-- Imputation is retained for robustness/sensitivity evidence, not as the primary deployment or fairness mechanism.
-
-## 7. Decision and Planning Layers
+## 6. Decision and Planning Layers
 
 The downstream decision-support stack survives in the final design.
 
@@ -148,7 +126,7 @@ Net effect:
 
 - The final project remains a full decision-support pipeline rather than a bare classifier, but the MDP output is now explicitly framed as a representative rollout instead of a guaranteed individualized care plan.
 
-## 8. Output and Documentation Layout
+## 7. Output and Documentation Layout
 
 The repository now distinguishes current canonical artifacts from historical material.
 
@@ -163,7 +141,7 @@ Net effect:
 
 - New readers are less likely to confuse old experiments with the current project state.
 
-## 9. Current Canonical State
+## 8. Current Canonical State
 
 If someone wants the current final state rather than the historical journey, the canonical files are:
 
@@ -174,16 +152,17 @@ If someone wants the current final state rather than the historical journey, the
 - [docs/report_preparation/defense_qna.md](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/docs/report_preparation/defense_qna.md)
 - [docs/fix_log_2026-04-11_final_submission_alignment.md](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/docs/fix_log_2026-04-11_final_submission_alignment.md)
 - [docs/fix_log_2026-04-11_layer_alignment_and_standard_semantics.md](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/docs/fix_log_2026-04-11_layer_alignment_and_standard_semantics.md)
+- [docs/fix_log_2026-04-11_remove_retired_imputation.md](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/docs/fix_log_2026-04-11_remove_retired_imputation.md)
 - [docs/system_evolution_log_2026-04-10.md](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/docs/system_evolution_log_2026-04-10.md)
 - [docs/fix_log_2026-04-10.md](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/docs/fix_log_2026-04-10.md)
 - [outputs/results.json](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/outputs/results.json)
 
-## 10. Commit Boundary
+## 9. Commit Boundary
 
 This net-change document was prepared against:
 
 - base branch: `main`
-- current branch: `experiment-fairness-improvement`
+- current branch: `report-remove-imputation`
 
 Useful git commands for verification:
 

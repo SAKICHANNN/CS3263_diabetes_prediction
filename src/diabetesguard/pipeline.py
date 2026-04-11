@@ -280,24 +280,6 @@ def build_mdp_followup_trajectory(coord, bn_result, user_constraints=None, has_g
         "followup_policy_context": followup_policy_context,
         "policy_iterations": int(case_iters),
     }
-
-
-def build_mdp_followup_plan(coord, bn_result, user_constraints=None, has_glucose_observation=False, horizon=7):
-    """Backward-compatible alias for representative trajectory generation."""
-    bundle = build_mdp_followup_trajectory(
-        coord,
-        bn_result,
-        user_constraints=user_constraints,
-        has_glucose_observation=has_glucose_observation,
-        horizon=horizon,
-    )
-    return {
-        "plan": bundle["trajectory"],
-        "initial_state": bundle["initial_state"],
-        "note": bundle["note"],
-    }
-
-
 def run_full_pipeline(
     verbose=True,
     fairness_mode="observed_only_equalized_fnr",

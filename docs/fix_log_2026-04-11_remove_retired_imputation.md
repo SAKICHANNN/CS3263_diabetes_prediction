@@ -31,8 +31,9 @@ What changed:
 
 Current fairness/runtime position after this round:
 
-- reportable fairness modes remain `observed_only`, `observed_only_equalized_fnr`, and `marginalise`
+- reportable fairness modes exposed at the CLI are now `observed_only` and `observed_only_equalized_fnr`
 - the main reportable path remains `observed_only_equalized_fnr`
+- `marginalise` remains only as an internal comparison mode, not as a current reportable runtime surface
 - no current execution path requires imputation artifacts
 
 ## Current-State Documentation Changes

@@ -197,8 +197,3 @@ def extract_representative_trajectory(pi, T, initial_state, horizon=7):
         if next_doctor == 1:
             break
     return trajectory
-
-
-def extract_plan(pi, T, initial_state, horizon=7):
-    """Backward-compatible alias for representative trajectory extraction."""
-    return extract_representative_trajectory(pi, T, initial_state, horizon=horizon)

@@ -1791,7 +1791,7 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr"):
     all_modes["observed_only_equalized_fnr_single_seed_nested"]["valid_for_reporting"] = False
     all_modes["observed_only_equalized_fnr_repeated_dev"]["valid_for_reporting"] = False
     all_modes["observed_only_equalized_fnr_single_split"]["valid_for_reporting"] = False
-    all_modes["marginalise"]["valid_for_reporting"] = True
+    all_modes["marginalise"]["valid_for_reporting"] = False
 
     guarded_modes = {
         mode_name: _apply_coverage_guardrail(mode_result, deployment_missingness_audit)

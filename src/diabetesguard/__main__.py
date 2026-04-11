@@ -12,7 +12,6 @@ def main():
         choices=[
             "observed_only",
             "observed_only_equalized_fnr",
-            "marginalise",
         ],
         help="Fairness evaluation mode for BRFSS analysis.",
     )
