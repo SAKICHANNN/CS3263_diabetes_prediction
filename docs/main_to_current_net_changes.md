@@ -9,7 +9,7 @@ Scope rules:
 
 ## 1. Repository Structure
 
-The project is no longer a single-file script. The old top-level entry script [diabetesguard.py](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/diabetesguard.py) from `main` has been replaced by a package layout under [src/diabetesguard](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/src/diabetesguard).
+The project is no longer a single-file script. The old top-level entry script `diabetesguard.py` on `main` (removed on the current branch) has been replaced by a package layout under [src/diabetesguard](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/src/diabetesguard).
 
 Surviving structure changes:
 

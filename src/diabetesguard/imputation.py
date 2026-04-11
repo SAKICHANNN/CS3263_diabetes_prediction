@@ -1226,8 +1226,13 @@ def _artifacts_need_refresh():
     return False
 
 
-def ensure_imputers_ready():
+def ensure_imputers_ready(allow_auto_train=False):
     if _artifacts_need_refresh():
+        if not allow_auto_train:
+            raise FileNotFoundError(
+                "Imputation artifacts are missing or invalid. Run with --train-imputers first "
+                "or call ensure_imputers_ready(allow_auto_train=True)."
+            )
         train_and_save_imputation_artifacts()
     glucose_imputer = load_glucose_imputer()
     fhx_model = load_fhx_model()

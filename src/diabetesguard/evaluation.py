@@ -1097,7 +1097,7 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
                 evidence = bn.discretise(glucose=glucose, bmi=bmi, age=age, bp_diastolic=bp, family_hx=family_hx)
                 prob = bn.infer(evidence, compute_drivers=False)["p_yes"]
                 rows.append((prob, true_label))
-            stats = _compute_confusion_from_scores(rows, bn.get_validation_threshold("full_bn"))
+            stats = _compute_confusion_from_scores(rows, bn.get_validation_threshold("observed_only_bn"))
             results[group] = stats
             total_tp += stats["tp"]
             total_tn += stats["tn"]
@@ -1136,11 +1136,12 @@ def fairness_analysis(bn, primary_mode="observed_only_equalized_fnr", mi_draws=3
         return {
             **base_with_guardrail,
             "fairness_mode": "fallback_synthetic",
-            "mode_comparison": {"fallback_synthetic": {**base_with_guardrail, "valid_for_reporting": True}},
+            "mode_comparison": {"fallback_synthetic": {**base_with_guardrail, "valid_for_reporting": False}},
             "deployment_missingness_audit": {
                 "scope": "synthetic_fallback_only",
                 "note": "BRFSS fairness audit unavailable, so no deployment missingness audit can be computed.",
             },
+            "reporting_disclaimer": "Synthetic fallback metrics preserve schema continuity only and are not valid for external fairness reporting claims.",
         }
 
     brfss = pd.read_csv(BRFSS_PATH)

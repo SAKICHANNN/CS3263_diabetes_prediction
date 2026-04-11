@@ -1,9 +1,13 @@
 # DiabetesGuard — Hardcoded Value Justification
 
 **Project:** CS3263 Foundations of Artificial Intelligence, NUS AY2025/26  
-**File covers:** All values in `diabetesguard.py` that were assigned at the developer's
-discretion, including binning thresholds, coefficients, priors, utility scores, MDP
-parameters, and simulation priors.
+**File covers:** Hardcoded values used in the project report narrative and corresponding
+runtime components under `src/diabetesguard/` (binning thresholds, priors, utility
+scores, MDP parameters, and simulation priors).
+
+**Scope note (2026-04-11):** This document preserves report-aligned methodological
+justifications. The executable source of truth for current runtime parameters is the
+code in `src/diabetesguard/` plus exported metadata in `outputs/results.json`.
 
 Each entry states **what the value is**, **why it was chosen**, and **what literature
 (if any) supports it**. Where no citation exists, this is stated explicitly.

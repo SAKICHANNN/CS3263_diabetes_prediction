@@ -12,6 +12,17 @@ def _join_path(parts):
     return ".".join(parts)
 
 
+def _normalise_list_for_compare(values):
+    if not values:
+        return values
+    if not all(isinstance(item, dict) for item in values):
+        return values
+    for key in ("id", "name", "label", "case_id"):
+        if all(key in item for item in values):
+            return sorted(values, key=lambda item: str(item[key]))
+    return values
+
+
 def _compare_values(baseline, current, path_parts, report, float_eps):
     if isinstance(baseline, dict) and isinstance(current, dict):
         b_keys = set(baseline.keys())
@@ -25,6 +36,8 @@ def _compare_values(baseline, current, path_parts, report, float_eps):
         return
 
     if isinstance(baseline, list) and isinstance(current, list):
+        baseline = _normalise_list_for_compare(baseline)
+        current = _normalise_list_for_compare(current)
         if len(baseline) != len(current):
             report["changed"].append(
                 {
