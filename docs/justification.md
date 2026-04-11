@@ -110,21 +110,27 @@ only the baseline anchor for threshold search, not the sole runtime decision thr
 
 The coordinator still contains explicit project design choices:
 
-- urgency labels are defined by fixed cutoffs at `0.20`, `0.40`, and `0.65`
 - the utility table over `DoNothing`, `MonitorHome`, `SeeGP`, and `SeeDoctor` is hand-designed
 - user-constraint adjustments for cost, time, and low confidence are hand-designed
+- urgency tier boundaries now use a learned-policy-with-fallback design:
+  - candidate thresholds are learned on a disjoint Pima holdout calibration split
+  - they are adopted only if they pass a calibration stability guardrail
+  - otherwise the runtime falls back to the default `[0.20, 0.40, 0.65]`
 
 What is important about the current implementation:
 
 - `risk_tier()` is now used only for the urgency label
 - expected utility is not a step function at the tier boundary anymore
 - the actual decision score is computed by piecewise-linear interpolation over the utility table as a continuous function of `p_yes`
+- the active urgency thresholds used in a run should be read from `results.json`, not assumed from this document alone
 
 Interpretation:
 
-- the urgency labels are still heuristic project bins
+- the urgency labels are still project-policy bins rather than universal clinical cutoffs
 - the utility table is still expert-designed rather than estimated from real treatment-outcome data
-- but the current coordinator is methodologically stronger than the earlier boundary-snapping version because it no longer discards all probability mass near a cutoff
+- but the current coordinator is methodologically stronger than the earlier hardcoded-only version because:
+  - it no longer discards all probability mass near a cutoff
+  - its active urgency thresholds can now be selected by a split-aware calibration procedure with conservative fallback
 
 ## 6. MDP Follow-Up Layer
 
