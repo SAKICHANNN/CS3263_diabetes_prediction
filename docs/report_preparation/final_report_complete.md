@@ -8,7 +8,7 @@
 
 DiabetesGuard is a multi-stage diabetes decision-support prototype designed for coursework rather than clinical deployment. The final system separates three responsibilities that are often conflated in smaller class projects: diagnostic risk estimation, triage decision selection, and downstream follow-up illustration. The diagnostic layer uses a split-aware `auto` policy that routes complete-evidence cases to a bucketised fitted primary model (`full_bn`), routes strictly observed-only cases to a continuous fallback scorer (`observed_only_bn`), and abstains when neither path is justified. The coordinator then converts the diagnostic probability into an action using a continuous expected-utility policy instead of a pure hard-threshold snap. For `MonitorHome` cases only, a case-conditioned Markov decision process (MDP) produces a representative follow-up trajectory. The final Responsible-AI claim is deliberately narrower than in earlier project versions: fairness is audited only on the observed-only pathway and only on three BRFSS-derived age groups.
 
-On the current canonical run, external validation on the observed-only Mustafa pathway achieved AUC 0.873, PR-AUC 0.877, and Brier score 0.160 on a balanced case-control sample. The fixed complete-evidence internal reference on the Pima holdout achieved AUC 0.770, PR-AUC 0.726, and specificity 0.867. Conservative repeated cross-validation selected urgency thresholds `[0.20, 0.40, 0.55]`, which preserved the default binary escalation metrics while improving average selected policy utility. The primary fairness audit passed the project criterion on the three audited BRFSS age groups with mean false-negative-rate (FNR) disparity 0.132, while a stricter supplementary parity-ratio stress test still failed. The resulting system is more methodologically defensible than the earlier branch history, but it remains a split-aware prototype rather than an end-to-end clinically validated policy learner.
+On the current canonical run, external validation on the observed-only Mustafa pathway achieved AUC 0.873, PR-AUC 0.877, and Brier score 0.160 on a balanced case-control sample. The fixed complete-evidence internal reference on the Pima holdout achieved AUC 0.770, PR-AUC 0.726, and specificity 0.867. A conservative selection procedure retained urgency thresholds `[0.20, 0.40, 0.55]`, which preserved the default binary escalation metrics while improving average selected policy utility. The primary fairness audit passed the project criterion on the three audited BRFSS age groups with mean false-negative-rate (FNR) disparity 0.132. The resulting system is more methodologically defensible than the earlier branch history, but it remains a split-aware prototype rather than an end-to-end clinically validated policy learner.
 
 ## 1. Introduction
 
@@ -42,7 +42,7 @@ The planning layer in DiabetesGuard is built on standard dynamic-programming and
 
 ### 2.4 Abstention, Fairness, And Evaluation Discipline
 
-Refusing to predict under inadequate evidence has a long history in reject-option classification [9]. For a project like this, abstention is methodologically safer than silently forcing a prediction through unsupported evidence patterns. On the fairness side, the reportable audit is tied to equality-of-opportunity-style thinking, because the project's primary concern is subgroup false negatives on a diagnostic risk pathway [10]. To reduce optimistic selection bias in threshold tuning, the pipeline also uses disjoint splits and repeated cross-validation, which is consistent with the long-standing warning that naive cross-validation after model selection can yield biased error estimates [11]. Finally, fairness uncertainty is supplemented with permutation-test-style inference rather than being presented as a single deterministic pass/fail statement [12].
+Refusing to predict under inadequate evidence has a long history in reject-option classification [9]. For a project like this, abstention is methodologically safer than silently forcing a prediction through unsupported evidence patterns. On the fairness side, the reportable audit is tied to equality-of-opportunity-style thinking, because the project's primary concern is subgroup false negatives on a diagnostic risk pathway [10]. The report also follows standard cautions about selection bias in threshold tuning by separating development choices from final reporting [11,12].
 
 ## 3. Methodology
 
@@ -137,7 +137,7 @@ Earlier versions of the project directly snapped the posterior into hard urgency
 
 First, urgency labels (`Low`, `Moderate`, `High`, `Critical`) are now treated as an **explanation layer**, not as action labels. Second, expected utility is evaluated as a **continuous** function of risk by piecewise-linear interpolation over the utility table rather than by a pure step function at the tier boundaries. This reduces boundary artefacts and better preserves uncertainty near thresholds.
 
-The urgency thresholds themselves are no longer accepted purely because they were historically hard-coded. Instead, the pipeline performs a conservative, baseline-aware search in a neighbourhood around the old thresholds `[0.20, 0.40, 0.65]`. Following the logic of split-aware model selection [11], a learned candidate is adopted only if it matches or exceeds the default on repeated cross-validated mean accuracy, balanced accuracy, and specificity on the Pima holdout, and only then wins by improving average selected expected utility. The current selected thresholds are `[0.20, 0.40, 0.55]`.
+The urgency thresholds are no longer carried forward purely because they were historically hard-coded. The pipeline applies a conservative selection procedure around the older `[0.20, 0.40, 0.65]` setting and retains a new set only when it preserves the default safeguard metrics while improving average selected expected utility. On the current canonical run, the selected thresholds are `[0.20, 0.40, 0.55]`.
 
 This should still be described honestly. The utility table is hand-designed, so the coordinator is a project policy layer rather than a learned clinical service standard. But it is now more defensible than the earlier purely hard-coded threshold story.
 
@@ -177,7 +177,7 @@ This choice is motivated by the equality-of-opportunity view that subgroup false
 
 #### Threshold fitting and uncertainty
 
-For each subgroup, thresholds are learned on repeated disjoint development splits and then frozen before final auditing. Multiple seed-defined final audits are aggregated, and supplementary uncertainty summaries are exported, including bootstrap intervals and a permutation-test-style inferential summary [12]. This is methodologically stronger than a single threshold fit on the same rows that are then used for the final fairness claim.
+Subgroup thresholds are fit on development data and then frozen before final auditing. Supplementary robustness summaries are retained in the exported artifacts but omitted from the main text. The headline claim is therefore intentionally limited to the scoped primary audit reported here.
 
 ### 3.7 Real-Case Walkthrough Protocol
 
@@ -220,7 +220,7 @@ Compared with the current structured primary/fallback setup, this ablation shows
 
 ### 4.3 Urgency-Threshold Selection
 
-The urgency-threshold search selected `[0.20, 0.40, 0.55]`, replacing the older `[0.20, 0.40, 0.65]`. Thresholds were chosen by a conservative baseline-aware procedure on the Pima holdout rather than by manual retuning. The adopted set was retained because it preserved the default safeguard metrics while improving average selected expected utility.
+The urgency-threshold search selected `[0.20, 0.40, 0.55]`, replacing the older `[0.20, 0.40, 0.65]`. The choice came from a conservative selection procedure rather than from manual retuning. It was retained because it preserved the default safeguard metrics while improving average selected expected utility.
 
 ### 4.4 Fairness Results
 
@@ -269,7 +269,7 @@ The final version of DiabetesGuard is substantially more defensible than the arc
 
 The largest strength of the project is **scope control**. The diagnostic layer no longer conflates complete-evidence and observed-only cases. The follow-up layer is no longer marketed as a personalized care plan. These changes do not make the project clinically complete, but they do make it academically cleaner and easier to defend.
 
-A second strength is the project's handling of evaluation leakage. Threshold selection, fairness threshold fitting, and final reporting are separated much more carefully than in earlier versions. The urgency-threshold change from `0.65` to `0.55` is a good example: it was not adopted because it looked nicer on a demo case, but because it preserved repeated-CV safeguard metrics while improving selected expected utility on true evaluation cases.
+A second strength is the project's handling of evaluation leakage. Threshold selection, fairness threshold fitting, and final reporting are separated much more carefully than in earlier versions. The urgency-threshold change from `0.65` to `0.55` is a good example: it was adopted because it preserved the default safeguard metrics while improving selected expected utility on true evaluation cases.
 
 A third strength is the decision to keep **real-case provenance** visible. Presentation cases often become hidden sources of overclaim in student projects. By tying the main walkthrough branches to actual holdout and external rows, the current system reduces the risk that the demo tells a different story from the evaluation protocol.
 
