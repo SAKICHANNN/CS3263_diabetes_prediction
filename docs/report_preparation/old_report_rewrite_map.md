@@ -4,6 +4,10 @@ Source reviewed:
 
 - `docs/archive/DiabetesGuard_Project_Report_modified_v2.pdf`
 
+Current full rewrite produced:
+
+- `docs/report_preparation/final_report_complete.md`
+
 High-level judgment:
 
 - The old report structure is still usable.

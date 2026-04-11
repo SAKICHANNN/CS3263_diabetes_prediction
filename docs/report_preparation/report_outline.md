@@ -1,5 +1,7 @@
 # Report Outline
 
+Superseded in full by `docs/report_preparation/final_report_complete.md`. This outline is retained as a compact structural checklist.
+
 ## 1. Problem Framing
 
 - Goal: build a diabetes decision-support prototype that can score complete-evidence cases, handle partial-observation fallback settings, abstain when evidence is insufficient, and report a scoped fairness audit.
