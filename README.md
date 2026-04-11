@@ -5,7 +5,7 @@ The final reportable architecture on this branch uses:
 
 - `full_bn` as the primary complete-evidence diagnostic path
 - `observed_only_bn` as the fallback path when `Glucose` and `FamilyHx` are unavailable
-- an influence-diagram-style coordinator for triage action selection
+- a continuous expected-utility coordinator for triage action selection
 - an MDP representative follow-up trajectory generator for `MonitorHome` cases that is re-solved using upstream risk/context
 - a Responsible-AI fairness audit on the observed-only deployment pathway
 
@@ -43,18 +43,19 @@ The final reportable architecture on this branch uses:
 
 Read these first if you want the final current-state story rather than historical experiments:
 
+- `docs/diabetesguard_canonical_project_reference.md`
+- `docs/diabetesguard_defense_reference.md`
 - `outputs/results.json`
+- `docs/project_canonical_spec_en.md`
+- `docs/project_full_flow_reference_en.md`
+- `docs/project_reproducible_flow_reference.md`
 - `docs/justification.md`
-- `docs/main_to_current_net_changes.md`
 - `docs/fix_log_2026-04-11_final_submission_alignment.md`
 - `docs/fix_log_2026-04-11_layer_alignment_and_standard_semantics.md`
 - `docs/fix_log_2026-04-11_urgency_threshold_learning.md`
 - `docs/fix_log_2026-04-11_real_case_demo_alignment.md`
-- `docs/report_preparation/claim_scope.md`
-- `docs/report_preparation/limitations_and_safe_wording.md`
-- `docs/report_preparation/defense_qna.md`
-- `docs/report_preparation/old_report_rewrite_map.md`
-- `docs/system_evolution_log_2026-04-10.md`
+- `docs/main_to_current_net_changes.md`
+- `docs/report_preparation/`
 
 ## Interpretation Notes
 
@@ -66,9 +67,9 @@ Read these first if you want the final current-state story rather than historica
 - The walkthrough demo is now real-case-first: `DoNothing / MonitorHome / SeeGP / SeeDoctor` come from real `PimaHoldout` cases, the observed-only fallback example comes from a real `Mustafa` external case, and only the abstention branch remains an explicitly illustrative case because the evaluated datasets do not naturally provide that missing-evidence path as a directly sampled demo row.
 - `primary_fairness_pass` is the canonical course-facing fairness field in `results.json`. The older `fair` field is retained as a backward-compatible alias.
 - `primary_fairness_pass` means the project's audited BRFSS age-group criterion is met on `Young_Mixed`, `Middle_Mixed`, and `Senior_Mixed`: mean subgroup `FNR disparity <= 0.15` plus the minimum observed-feature coverage guardrail.
-- `additional_robustness_stress_test` is stricter than the headline fairness field. It reports supplementary parity-ratio stress testing and may fail even when top-level `fair = true`.
+- `additional_robustness_stress_test` is stricter than the headline fairness field. It reports supplementary parity-ratio stress testing and may fail even when `primary_fairness_pass = true`.
 - The MDP output is a representative most-likely policy trajectory for `MonitorHome` cases. It is re-solved per case using the upstream continuous risk estimate, route confidence, and user constraints, but it is still an illustrative downstream rollout rather than an individualized guaranteed care plan.
-- For final write-up and presentation wording, use the report-preparation pack under `docs/report_preparation/` as the canonical source for claim scope, limitations, and defense framing.
+- For final write-up and presentation wording, use `docs/diabetesguard_canonical_project_reference.md` as the primary source of truth and `docs/diabetesguard_defense_reference.md` as the primary defense companion.
 
 ## Setup (Windows PowerShell)
 
@@ -119,6 +120,12 @@ This mode:
 - fits group-specific thresholds on repeated disjoint development splits
 - optionally checks policy choice on a separate selection audit
 - reports the final project claim on untouched final-audit splits with uncertainty metadata
+
+The canonical interpretation of the fairness output is:
+
+- `primary_fairness_pass` is the main project fairness field
+- the primary current fairness result is `fnr_disparity = 0.132`
+- the stricter supplementary parity-ratio stress test may still fail without contradicting the primary fairness pass
 
 ## Refactor Note
 
