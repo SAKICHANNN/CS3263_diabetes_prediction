@@ -46,6 +46,10 @@ Our final reporting interpretation depends on these explicit limits:
 - fairness is audited on balanced case-control subgroup samples rather than deployment-prevalence monitoring
 - subgroup thresholds are justified only for the audited BRFSS-derived subgroup distribution and should be recalibrated under material shift
 - imputation-based analyses still inherit domain-shift and proxy-variable caveats from Pima-to-BRFSS transfer
+- the pipeline is not end-to-end jointly optimized across BN, coordinator, and MDP
+- the MDP output is an illustrative representative rollout rather than a guaranteed care plan
+- external validation mainly reflects the partial-observation deployment path
+- urgency labels are explanatory bins and are not identical to actions
 
 ## Conclusion Wording (Recommended)
 
@@ -55,3 +59,5 @@ fairness claim from imputation-first assumptions. We therefore present
 test as a stricter supplementary robustness check, and retain imputation-based analyses only as
 sensitivity evidence. If the audited observed-only result does not meet the project target, that
 failure should be reported directly rather than framed as mitigated.
+
+For broader final-report wording beyond fairness, use `docs/report_preparation/`.

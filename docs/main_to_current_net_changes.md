@@ -169,6 +169,9 @@ If someone wants the current final state rather than the historical journey, the
 
 - [README.md](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/README.md)
 - [docs/justification.md](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/docs/justification.md)
+- [docs/report_preparation/claim_scope.md](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/docs/report_preparation/claim_scope.md)
+- [docs/report_preparation/limitations_and_safe_wording.md](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/docs/report_preparation/limitations_and_safe_wording.md)
+- [docs/report_preparation/defense_qna.md](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/docs/report_preparation/defense_qna.md)
 - [docs/fix_log_2026-04-11_final_submission_alignment.md](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/docs/fix_log_2026-04-11_final_submission_alignment.md)
 - [docs/fix_log_2026-04-11_layer_alignment_and_standard_semantics.md](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/docs/fix_log_2026-04-11_layer_alignment_and_standard_semantics.md)
 - [docs/system_evolution_log_2026-04-10.md](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/docs/system_evolution_log_2026-04-10.md)

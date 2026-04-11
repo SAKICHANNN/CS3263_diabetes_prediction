@@ -214,6 +214,12 @@ The stronger and defensible claim is:
 
 - the final project uses a split-aware diagnostic pipeline, a continuous-EU coordinator, a case-conditioned representative follow-up MDP rollout, and a clearly scoped observed-only fairness audit with explicit caveats.
 
+For final report drafting and defense preparation, this document should be read together with:
+
+- `docs/report_preparation/claim_scope.md`
+- `docs/report_preparation/limitations_and_safe_wording.md`
+- `docs/report_preparation/defense_qna.md`
+
 ## References
 
 1. American Diabetes Association Professional Practice Committee. Standards of Care in Diabetes.
