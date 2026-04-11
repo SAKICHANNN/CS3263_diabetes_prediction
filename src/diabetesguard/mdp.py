@@ -131,8 +131,15 @@ def _select_representative_next_state(transition_row):
     )
 
 
-def extract_plan(pi, T, initial_state, horizon=7):
-    plan = []
+def extract_representative_trajectory(pi, T, initial_state, horizon=7):
+    """Return a most-likely rollout under the fixed policy.
+
+    This is a deterministic representative trajectory produced by repeatedly
+    following the policy action and then advancing to the highest-probability
+    successor state. It is useful for illustrating the policy logic, but it
+    should not be over-interpreted as an individualized care plan.
+    """
+    trajectory = []
     state = initial_state
     for day in range(1, horizon + 1):
         risk, tests, symptoms, doctor = decode_state(state)
@@ -145,9 +152,14 @@ def extract_plan(pi, T, initial_state, horizon=7):
             f"Doctor={'Visited' if doctor else 'Not yet'}"
         )
         action = ACTION_NAMES[pi[state]]
-        plan.append({"day": day, "state": state_desc, "action": action})
+        trajectory.append({"day": day, "state": state_desc, "action": action})
         state = _select_representative_next_state(T[state, pi[state], :])
         _, _, _, next_doctor = decode_state(state)
         if next_doctor == 1:
             break
-    return plan
+    return trajectory
+
+
+def extract_plan(pi, T, initial_state, horizon=7):
+    """Backward-compatible alias for representative trajectory extraction."""
+    return extract_representative_trajectory(pi, T, initial_state, horizon=horizon)

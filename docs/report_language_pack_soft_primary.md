@@ -1,25 +1,55 @@
-# Report Language Pack (Equalized-FNR Primary, MI Robustness)
+# Report Language Pack (Observed-Only Primary, Imputation Sensitivity)
 
 ## Method Summary (Main Text)
 
-Because BRFSS does not provide fasting glucose or true family-history labels, we replaced label-conditioned simulation with a non-leaky conditional imputation strategy. Missing glucose is modeled as `P(Glucose bucket | observed covariates)` and hereditary risk is modeled as `P(FamilyHxProxy | observed covariates)`, where `FamilyHxProxy` is derived from Pima Diabetes Pedigree Function thresholding and is explicitly treated as a proxy variable rather than recovered ground truth. Bayesian-network risk is then computed by weighted integration over imputed states, ensuring that missing-data uncertainty is propagated into the final posterior instead of collapsed to a single hard-filled value.
+Because BRFSS does not provide fasting glucose or true family-history labels, the final
+reportable fairness audit is no longer built on an imputation-first pathway. Instead, the
+main claim is evaluated on the observed-only fallback risk model that uses only features
+available in the BRFSS deployment setting. This avoids presenting imputed complete-evidence
+inputs as if they were directly observed.
 
 ## Primary Result Positioning
 
-We treat `conditional_soft_impute_equalized_fnr` as the primary fairness audit because it keeps the same deterministic, expectation-based soft-imputation risk scores as `conditional_soft_impute`, but then fits subgroup-specific decision thresholds on a calibration split before reporting final fairness on a disjoint holdout split. This preserves non-leaky probabilistic inference while avoiding same-sample threshold overfitting. If the holdout result still fails the fairness target, the report should state that explicitly rather than presenting the mode as a successful mitigation.
+We treat `observed_only_equalized_fnr` as the primary fairness audit on this branch. In this
+mode, the observed-only risk scores are produced on BRFSS scoreable rows, subgroup-specific
+thresholds are fitted on repeated disjoint development splits, a separate selection audit can
+be used for policy choice, and the final course-facing claim is reported on untouched final
+audits with uncertainty summaries. The audited groups are the three BRFSS-derived age slices
+`Young_Mixed`, `Middle_Mixed`, and `Senior_Mixed`.
 
-## Robustness Positioning (MI)
+## Fairness Claim Scope
 
-We report `conditional_multiple_impute` as a robustness analysis. In this mode, each case receives multiple plausible imputations across `M` draws, and subgroup fairness metrics are pooled with uncertainty summaries (mean, standard deviation, and percentile interval). This analysis is used to assess sensitivity to missing-data uncertainty, not to replace the primary result hierarchy.
+The headline fairness statement should be written narrowly. A pass means that the project's
+primary audited criterion is met on these three age-based BRFSS groups: mean subgroup
+`FNR disparity <= 0.15` together with the observed-feature coverage guardrail. It should not
+be phrased as a universal fairness guarantee across all demographic partitions.
+
+## Robustness Positioning
+
+We report the stricter parity-ratio stress test as supplementary robustness evidence rather than
+the headline course-facing criterion. Imputation-based modes such as `conditional_soft_impute`
+and `conditional_multiple_impute` remain sensitivity analyses only. They are useful for probing
+missing-data uncertainty, but they are not the main reportable fairness path.
 
 ## Leakage Exclusion Statement
 
-The historical label-conditioned simulation mode is retained only for diagnostic comparison and is excluded from final claims (`valid_for_reporting = false`). This prevents target leakage from inflating fairness or performance conclusions.
+Historical label-conditioned simulation is excluded from final claims because it uses outcome
+information to shape missing features. That mode can remain in the repository for diagnostic
+comparison, but it should not appear as a valid final-report result.
 
-## Assumptions and Limitations
+## Assumptions And Limitations
 
-Our reporting interpretation depends on three explicit assumptions: (1) a simplifying conditional-independence factorization for imputed variables in soft integration, (2) transferability of imputation behavior from Pima to BRFSS despite domain shift, and (3) use of hereditary-risk proxy estimation rather than true family-history recovery. These assumptions limit external validity and should be interpreted as conservative approximations for fairness analysis under missing features.
+Our final reporting interpretation depends on these explicit limits:
+
+- fairness is audited on balanced case-control subgroup samples rather than deployment-prevalence monitoring
+- subgroup thresholds are justified only for the audited BRFSS-derived subgroup distribution and should be recalibrated under material shift
+- imputation-based analyses still inherit domain-shift and proxy-variable caveats from Pima-to-BRFSS transfer
 
 ## Conclusion Wording (Recommended)
 
-Overall, the updated pipeline improves methodological validity by eliminating label leakage and explicitly propagating missing-data uncertainty into fairness evaluation. We therefore present `conditional_soft_impute_equalized_fnr` as the main fairness-audit mode, retain `conditional_soft_impute` as a fixed-threshold comparator, and use `conditional_multiple_impute` to confirm robustness under stochastic imputation. If the holdout equalized-FNR result does not meet the project threshold, that failure should be reported directly alongside the comparator results.
+Overall, the final pipeline improves methodological validity by separating the main reportable
+fairness claim from imputation-first assumptions. We therefore present
+`observed_only_equalized_fnr` as the primary fairness-audit mode, report the parity-ratio stress
+test as a stricter supplementary robustness check, and retain imputation-based analyses only as
+sensitivity evidence. If the audited observed-only result does not meet the project target, that
+failure should be reported directly rather than framed as mitigated.

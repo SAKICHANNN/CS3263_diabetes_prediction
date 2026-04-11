@@ -88,6 +88,7 @@ Surviving behavior:
 
 - The main fairness path is `observed_only_equalized_fnr`.
 - Fairness is audited on the observed-only deployment pathway because BRFSS lacks `Glucose` and `FamilyHx`.
+- The audited default groups are the three BRFSS-derived age slices `Young_Mixed`, `Middle_Mixed`, and `Senior_Mixed`.
 - The fairness protocol uses:
   - development splits
   - selection audit
@@ -137,12 +138,12 @@ The downstream decision-support stack survives in the final design.
 Surviving behavior:
 
 - [coordinator.py](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/src/diabetesguard/coordinator.py) maps `p_yes` into triage actions and urgency.
-- [mdp.py](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/src/diabetesguard/mdp.py) is used only for `MonitorHome` follow-up planning.
+- [mdp.py](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/src/diabetesguard/mdp.py) is used only for `MonitorHome` representative follow-up trajectory generation.
 - Abstention now bypasses downstream diagnosis/triage misuse and becomes `RequestMoreEvidence` at the pipeline level.
 
 Net effect:
 
-- The final project remains a full decision-support pipeline rather than a bare classifier.
+- The final project remains a full decision-support pipeline rather than a bare classifier, but the MDP output is now explicitly framed as a representative rollout instead of a guaranteed individualized care plan.
 
 ## 8. Output and Documentation Layout
 
@@ -165,6 +166,7 @@ If someone wants the current final state rather than the historical journey, the
 
 - [README.md](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/README.md)
 - [docs/justification.md](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/docs/justification.md)
+- [docs/fix_log_2026-04-11_final_submission_alignment.md](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/docs/fix_log_2026-04-11_final_submission_alignment.md)
 - [docs/system_evolution_log_2026-04-10.md](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/docs/system_evolution_log_2026-04-10.md)
 - [docs/fix_log_2026-04-10.md](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/docs/fix_log_2026-04-10.md)
 - [outputs/results.json](/c:/Users/hhvrf/Documents/3263project/CS3263_diabetes_prediction/outputs/results.json)

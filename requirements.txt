@@ -4,4 +4,4 @@ PyMuPDF==1.27.2.2
 python-dateutil==2.9.0.post0
 six==1.17.0
 tzdata==2026.1
-scikit-learn
+scikit-learn==1.8.0

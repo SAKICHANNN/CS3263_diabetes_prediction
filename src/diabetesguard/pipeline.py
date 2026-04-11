@@ -13,7 +13,7 @@ from .evaluation import (
     evaluate_ood_mustafa,
     fairness_analysis,
 )
-from .mdp import ACTION_NAMES, GAMMA, build_transitions_rewards, encode_state, extract_plan, value_iteration
+from .mdp import ACTION_NAMES, GAMMA, build_transitions_rewards, encode_state, extract_representative_trajectory, value_iteration
 from .paths import MUSTAFA_PATH, OUTPUTS_DIR, RESULTS_PATH
 
 
@@ -73,37 +73,53 @@ def build_evaluation_alignment(risk_model):
     }
 
 
-def build_mdp_followup_plan(coord, pi_star, T_mat, has_glucose_observation=False, horizon=7):
+def build_mdp_followup_trajectory(coord, pi_star, T_mat, has_glucose_observation=False, horizon=7):
     decision = coord["optimal_decision"]
     risk_tier = coord["risk_tier"]
 
     if decision == "DoNothing":
         return {
-            "plan": [],
+            "trajectory": [],
             "initial_state": None,
-            "note": "Coordinator selected DoNothing, so no MDP follow-up plan is generated.",
+            "note": "Coordinator selected DoNothing, so no MDP representative follow-up trajectory is generated.",
         }
 
     if decision == "RequestMoreEvidence":
         return {
-            "plan": [],
+            "trajectory": [],
             "initial_state": None,
-            "note": "The diagnostic layer abstained because evidence was insufficient for either the primary BN path or the observed-only fallback path. No MDP plan is generated until additional measurements are collected.",
+            "note": "The diagnostic layer abstained because evidence was insufficient for either the primary BN path or the observed-only fallback path. No MDP representative trajectory is generated until additional measurements are collected.",
         }
 
     if decision in {"SeeGP", "SeeDoctor"}:
         return {
-            "plan": [],
+            "trajectory": [],
             "initial_state": None,
-            "note": f"Coordinator selected {decision}, so the immediate clinical escalation stands without an MDP follow-up plan.",
+            "note": f"Coordinator selected {decision}, so the immediate clinical escalation stands without an MDP representative follow-up trajectory.",
         }
 
     tests_done = 1 if has_glucose_observation else 0
     init_state = encode_state(risk_tier, tests_done, 0, 0)
     return {
-        "plan": extract_plan(pi_star, T_mat, init_state, horizon=horizon),
+        "trajectory": extract_representative_trajectory(pi_star, T_mat, init_state, horizon=horizon),
         "initial_state": init_state,
-        "note": "MDP follow-up plan starts after the coordinator's MonitorHome decision, carries forward whether glucose has already been observed, and does not assume symptom logs or clinician visits are already complete.",
+        "note": "MDP representative follow-up trajectory starts after the coordinator's MonitorHome decision, carries forward whether glucose has already been observed, and does not assume symptom logs or clinician visits are already complete. It is a most-likely policy rollout, not a patient-specific guaranteed care plan.",
+    }
+
+
+def build_mdp_followup_plan(coord, pi_star, T_mat, has_glucose_observation=False, horizon=7):
+    """Backward-compatible alias for representative trajectory generation."""
+    bundle = build_mdp_followup_trajectory(
+        coord,
+        pi_star,
+        T_mat,
+        has_glucose_observation=has_glucose_observation,
+        horizon=horizon,
+    )
+    return {
+        "plan": bundle["trajectory"],
+        "initial_state": bundle["initial_state"],
+        "note": bundle["note"],
     }
 
 
@@ -466,26 +482,26 @@ def run_full_pipeline(
             print(f"\n  [Agent 2 - ID] Urgency={coord['urgency']}  Decision={coord['optimal_decision']}  EU={coord['eu_optimal']}")
             print(f"    Action: {coord['action']}")
 
-        plan_bundle = build_mdp_followup_plan(
+        trajectory_bundle = build_mdp_followup_trajectory(
             coord,
             pi_star,
             T_mat,
             has_glucose_observation=(g is not None),
             horizon=7,
         )
-        plan = plan_bundle["plan"]
+        trajectory = trajectory_bundle["trajectory"]
         if verbose:
-            print("\n  [Agent 3 - MDP Plan]")
-            print(f"    {plan_bundle['note']}")
-            for step in plan:
+            print("\n  [Agent 3 - MDP Representative Trajectory]")
+            print(f"    {trajectory_bundle['note']}")
+            for step in trajectory:
                 print(f"    Day {step['day']}: {step['state']}  -> {step['action']}")
 
         demo_results[name] = {
             "bn": bn_result,
             "coordinator": coord,
-            "plan": plan,
-            "plan_note": plan_bundle["note"],
-            "initial_state": plan_bundle["initial_state"],
+            "representative_trajectory": trajectory,
+            "trajectory_note": trajectory_bundle["note"],
+            "initial_state": trajectory_bundle["initial_state"],
         }
 
     if verbose:
@@ -565,8 +581,10 @@ def run_full_pipeline(
                 "eu": v["coordinator"]["eu_optimal"],
                 "eu_scores": v["coordinator"]["eu_scores"],
                 "initial_state": v["initial_state"],
-                "plan_note": v["plan_note"],
-                "plan": v["plan"],
+                "trajectory_note": v["trajectory_note"],
+                "representative_trajectory": v["representative_trajectory"],
+                "plan_note": v["trajectory_note"],
+                "plan": v["representative_trajectory"],
             }
             for k, v in demo_results.items()
         },
