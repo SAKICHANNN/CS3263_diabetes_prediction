@@ -58,6 +58,7 @@ def split_pima_train_validation_holdout(pima_path=PIMA_PATH):
 
 
 def pima_frame_to_cases(frame, prefix):
+    frame = frame.reset_index(drop=True)
     cases = []
     for i, row in frame.iterrows():
         label = int(row["label"])

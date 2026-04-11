@@ -1,3 +1,5 @@
+import numpy as np
+
 DECISIONS = ["DoNothing", "MonitorHome", "SeeGP", "SeeDoctor"]
 URGENCY_LABELS = ["Low", "Moderate", "High", "Critical"]
 URGENCY_THRESHOLDS = [0.20, 0.40, 0.65]
@@ -9,6 +11,11 @@ UTILITY_TABLE = {
     "SeeDoctor": [40, 60, 85, 95],
 }
 
+_TIER_BOUNDARIES = [0.0] + list(URGENCY_THRESHOLDS) + [1.0]
+_TIER_CENTERS = [
+    (a + b) / 2.0 for a, b in zip(_TIER_BOUNDARIES[:-1], _TIER_BOUNDARIES[1:])
+]
+
 
 def risk_tier(p_yes):
     for i, t in enumerate(URGENCY_THRESHOLDS):
@@ -17,15 +24,26 @@ def risk_tier(p_yes):
     return 3
 
 
+def _tier_eu(decision, p_yes):
+    """Expected utility via piecewise-linear interpolation over tier centres.
+
+    Rather than snapping p_yes to a single tier (a step function with sharp
+    discontinuities at the boundaries), we interpolate the utility table over
+    the tier-centre grid.  This gives a continuous EU(p_yes) function and
+    correctly propagates risk uncertainty when p_yes sits near a boundary.
+    """
+    utilities = [float(UTILITY_TABLE[decision][i]) for i in range(4)]
+    return float(np.interp(float(p_yes), _TIER_CENTERS, utilities))
+
+
 def coordinator_agent(p_yes, user_constraints=None):
     if p_yes is None:
         raise ValueError(
             "coordinator_agent requires a numeric p_yes. Use the pipeline abstention path when evidence is insufficient."
         )
-    tier = risk_tier(p_yes)
     eu_scores = {}
     for d in DECISIONS:
-        eu = UTILITY_TABLE[d][tier]
+        eu = _tier_eu(d, p_yes)
         if user_constraints:
             if user_constraints.get("cost_sensitive") and d == "SeeDoctor":
                 eu -= 10
@@ -36,6 +54,7 @@ def coordinator_agent(p_yes, user_constraints=None):
         eu_scores[d] = eu
 
     optimal = max(eu_scores, key=eu_scores.get)
+    tier = risk_tier(p_yes)
     action_map = {
         "DoNothing": "Maintain current lifestyle. Re-assess in 6 months.",
         "MonitorHome": "Monitor glucose and weight at home weekly. Re-assess in 4 weeks.",

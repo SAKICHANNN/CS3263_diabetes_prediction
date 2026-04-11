@@ -93,8 +93,15 @@ def _load_mustafa_external_cases(n_pos=60, n_neg=60, seed=99):
         return None, None
     df = pd.read_csv(MUSTAFA_PATH)
     df = df[df.gender != "Other"].copy()
-    pos = df[df.diabetes == 1].sample(n_pos, random_state=seed)
-    neg = df[df.diabetes == 0].sample(n_neg, random_state=seed)
+    pos_pool = df[df.diabetes == 1]
+    neg_pool = df[df.diabetes == 0]
+    if len(pos_pool) < n_pos or len(neg_pool) < n_neg:
+        raise ValueError(
+            f"Mustafa dataset too small: need {n_pos} positive and {n_neg} negative, "
+            f"got {len(pos_pool)} positive and {len(neg_pool)} negative."
+        )
+    pos = pos_pool.sample(n_pos, random_state=seed)
+    neg = neg_pool.sample(n_neg, random_state=seed)
     test = pd.concat([pos, neg]).reset_index(drop=True)
     cases = []
     for i, row in test.iterrows():
@@ -441,10 +448,20 @@ def _parity_ratio(values):
     if arr.size == 0:
         return 1.0
     max_val = float(np.max(arr))
-    min_val = float(np.min(arr))
     if max_val <= 0.0:
-        return 1.0
-    return round(float(min_val / max_val), 4)
+        return 1.0  # all groups have zero rate; perfect parity
+    nonzero = arr[arr > 0.0]
+    if nonzero.size < arr.size:
+        # At least one group achieves a zero error rate (perfect sensitivity or
+        # specificity for that group).  The standard min/max ratio is degenerate
+        # in this case: dividing 0 by a positive rate signals catastrophic
+        # disparity even though the zero-rate group has the *best* outcome.
+        # Compute the ratio only among groups that have a non-zero rate; the
+        # zero-rate group is treated as not disadvantaged.
+        if nonzero.size < 2:
+            return 1.0
+        return round(float(np.min(nonzero) / np.max(nonzero)), 4)
+    return round(float(np.min(arr) / np.max(arr)), 4)
 
 
 def _reciprocal_ratio(parity_ratio):

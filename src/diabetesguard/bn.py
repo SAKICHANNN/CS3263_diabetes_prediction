@@ -418,10 +418,7 @@ class BayesianNetwork:
                 weight *= model.priors["Glucose"][full["Glucose"]]
             if "FamilyHx" not in evidence:
                 weight *= model.priors["FamilyHx"][full["FamilyHx"]]
-            if "BP" not in evidence:
-                weight *= model.bp_given_bmi[full["BP"], full["BMI"]]
-            else:
-                weight *= model.bp_given_bmi[full["BP"], full["BMI"]]
+            weight *= model.bp_given_bmi[full["BP"], full["BMI"]]
 
             p_yes = model.cpt_t2dm[full["Glucose"], full["BMI"], full["Age"], full["BP"], full["FamilyHx"]]
             p_yes_total += weight * p_yes

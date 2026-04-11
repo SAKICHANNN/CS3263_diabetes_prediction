@@ -360,6 +360,32 @@ def _ensemble_multiclass_probs(members, x, temperature):
     return np.mean(member_probs, axis=0)
 
 
+def _multiclass_member_logits(member, x):
+    """Return raw pre-softmax logits for one ensemble member, ordered as columns 0..3."""
+    coef = np.asarray(member["coef"], dtype=float)
+    intercept = np.asarray(member["intercept"], dtype=float)
+    scaler_mean = np.asarray(member["scaler_mean"], dtype=float)
+    scaler_scale = np.asarray(member["scaler_scale"], dtype=float)
+    classes = np.asarray(member["classes"], dtype=int)
+    x_scaled = (x - scaler_mean) / np.maximum(scaler_scale, 1e-6)
+    raw = x_scaled @ coef.T + intercept  # shape (n_samples, n_model_classes)
+    ordered = np.zeros((x.shape[0], 4), dtype=float)
+    for idx, cls in enumerate(classes):
+        ordered[:, int(cls)] = raw[:, idx]
+    return ordered
+
+
+def _ensemble_multiclass_logits(members, x):
+    """Average raw logits across ensemble members before temperature scaling.
+
+    Using log(softmax) as a pseudo-logit (the previous approach) is equivalent
+    to power-law scaling (p_i^(1/T)) rather than true temperature scaling.
+    Averaging the raw linear logits and then dividing by temperature is the
+    standard, mathematically correct formulation.
+    """
+    return np.mean([_multiclass_member_logits(m, x) for m in members], axis=0)
+
+
 def _ensemble_binary_probs(members, x, temperature):
     member_probs = [_binary_member_probs(member, x, temperature) for member in members]
     return np.mean(member_probs, axis=0)
@@ -433,7 +459,8 @@ def _build_fhx_prior_tables(df, laplace_alpha=1.0):
 
 
 def _oof_multiclass_probs(x, y):
-    oof_probs = np.zeros((len(y), len(np.unique(y))), dtype=float)
+    n_classes = int(np.max(y)) + 1
+    oof_probs = np.zeros((len(y), n_classes), dtype=float)
     splitter = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
     for train_idx, test_idx in splitter.split(x, y):
         scaler = StandardScaler()
@@ -740,20 +767,20 @@ class FamilyHxPrior:
         return _normalise_probs(self.table.get(key, self.fallback.tolist()))
 
     def predict_proba(self, bmi, age, bp_high_flag):
-        probs = self._unconditional_probs(bmi, age, bp_high_flag)
         bp_high = _validate_bp_high_flag(bp_high_flag)
+        probs = self._unconditional_probs(bmi, age, bp_high)
         diagnostics = _ood_guard_diagnostics({"BMI": float(bmi), "Age": float(age), "BPHigh": float(bp_high)}, self.feature_profile)
         blended, _ = _mix_prob_sources({"unconditional_prior": (1.0 - diagnostics["mix_weight"], probs)}, self.fallback)
         return blended
 
     def predict_proba_given_glucose(self, bmi, age, bp_high_flag, glucose_bucket):
-        conditional_key = self._conditional_key(glucose_bucket, bmi, age, bp_high_flag)
+        bp_high = _validate_bp_high_flag(bp_high_flag)
+        conditional_key = self._conditional_key(glucose_bucket, bmi, age, bp_high)
         conditional_probs = self.conditional_table.get(
             conditional_key,
-            self.glucose_fallbacks.get(str(int(glucose_bucket)), self._unconditional_probs(bmi, age, bp_high_flag).tolist()),
+            self.glucose_fallbacks.get(str(int(glucose_bucket)), self._unconditional_probs(bmi, age, bp_high).tolist()),
         )
-        unconditional_probs = self._unconditional_probs(bmi, age, bp_high_flag)
-        bp_high = _validate_bp_high_flag(bp_high_flag)
+        unconditional_probs = self._unconditional_probs(bmi, age, bp_high)
         diagnostics = _ood_guard_diagnostics({"BMI": float(bmi), "Age": float(age), "BPHigh": float(bp_high)}, self.feature_profile)
         probs, _ = _mix_prob_sources(
             {
@@ -802,9 +829,9 @@ class FamilyHxProxyModel:
         return self._lookup_unconditional(bmi, age, bp_high_flag)
 
     def predict_proba(self, bmi, age, bp_high_flag):
-        base_probs = self._raw_model_probs(bmi, age, bp_high_flag)
-        lookup_probs = self._lookup_unconditional(bmi, age, bp_high_flag)
         bp_high = _validate_bp_high_flag(bp_high_flag)
+        base_probs = self._raw_model_probs(bmi, age, bp_high)
+        lookup_probs = self._lookup_unconditional(bmi, age, bp_high)
         diagnostics = _ood_guard_diagnostics({"BMI": float(bmi), "Age": float(age), "BPHigh": float(bp_high)}, self.feature_profile)
         probs, _ = _mix_prob_sources(
             {
@@ -816,10 +843,10 @@ class FamilyHxProxyModel:
         return probs
 
     def predict_proba_given_glucose(self, bmi, age, bp_high_flag, glucose_bucket):
-        base_probs = self._raw_model_probs(bmi, age, bp_high_flag)
-        conditional_probs = self._lookup_conditional(bmi, age, bp_high_flag, glucose_bucket)
-        unconditional_probs = self._lookup_unconditional(bmi, age, bp_high_flag)
         bp_high = _validate_bp_high_flag(bp_high_flag)
+        base_probs = self._raw_model_probs(bmi, age, bp_high)
+        conditional_probs = self._lookup_conditional(bmi, age, bp_high, glucose_bucket)
+        unconditional_probs = self._lookup_unconditional(bmi, age, bp_high)
         diagnostics = _ood_guard_diagnostics({"BMI": float(bmi), "Age": float(age), "BPHigh": float(bp_high)}, self.feature_profile)
         probs, _ = _mix_prob_sources(
             {
@@ -849,9 +876,8 @@ def train_glucose_imputer_artifact(pima_path=PIMA_PATH, output_path=GLUCOSE_IMPU
 
     ensemble_members = _fit_multiclass_ensemble(train_x, train_y, ENSEMBLE_SEEDS)
     classes = np.array(ensemble_members[0]["classes"], dtype=int)
-    validation_probs_uncal = _ensemble_multiclass_probs(ensemble_members, validation_x, 1.0)
     if temperature is None:
-        validation_logits = np.log(np.clip(validation_probs_uncal, 1e-8, 1.0))
+        validation_logits = _ensemble_multiclass_logits(ensemble_members, validation_x)
         selected_temperature = _select_multiclass_temperature(validation_logits, validation_y, classes)
         temperature_selection_mode = "validation_search"
     else:
