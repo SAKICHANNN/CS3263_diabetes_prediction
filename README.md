@@ -57,6 +57,7 @@ Read these first if you want the final current-state story rather than historica
 - `docs/report_preparation/claim_scope.md`
 - `docs/report_preparation/limitations_and_safe_wording.md`
 - `docs/report_preparation/defense_qna.md`
+- `docs/report_preparation/old_report_rewrite_map.md`
 - `docs/system_evolution_log_2026-04-10.md`
 
 ## Interpretation Notes

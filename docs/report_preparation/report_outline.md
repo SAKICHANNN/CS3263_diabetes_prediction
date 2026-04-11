@@ -52,3 +52,4 @@
 - `docs/report_language_pack_soft_primary.md`
 - `docs/report_preparation/claim_scope.md`
 - `docs/report_preparation/limitations_and_safe_wording.md`
+- `docs/report_preparation/old_report_rewrite_map.md`
