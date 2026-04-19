@@ -284,6 +284,7 @@ def run_full_pipeline(
     verbose=True,
     fairness_mode="observed_only_equalized_fnr",
     risk_model="auto",
+    learn_urgency=False,
 ):
     if risk_model not in SUPPORTED_RISK_MODELS:
         raise ValueError(f"Unsupported risk model: {risk_model}")
@@ -334,56 +335,91 @@ def run_full_pipeline(
 
     urgency_fn_cost = 1.0
     urgency_fp_cost = 1.0
-    urgency_default_summary = _coordinator_escalation_summary(
-        PIMA_HOLDOUT_CASES,
-        bn,
-        URGENCY_THRESHOLDS,
-        fn_cost=urgency_fn_cost,
-        fp_cost=urgency_fp_cost,
-    )
-    urgency_selection = calibrate_urgency_thresholds(
-        urgency_default_summary["score_label_pairs"],
-        baseline_thresholds=URGENCY_THRESHOLDS,
-        fn_cost=urgency_fn_cost,
-        fp_cost=urgency_fp_cost,
-    )
-    urgency_selected_thresholds = [float(v) for v in urgency_selection["selected_thresholds"]]
-    urgency_selected_summary = _coordinator_escalation_summary(
-        PIMA_HOLDOUT_CASES,
-        bn,
-        urgency_selected_thresholds,
-        fn_cost=urgency_fn_cost,
-        fp_cost=urgency_fp_cost,
-    )
-    urgency_adoption = {
-        "adopted_learned_thresholds": bool(urgency_selection.get("adopted_learned_thresholds")),
-        "reason": (
-            "selected_candidate_improves_repeated_cv_expected_utility_without_losing_default_binary_metrics"
-            if urgency_selection.get("adopted_learned_thresholds")
-            else "default_thresholds_remained_best_under_repeated_cv_selection_rule"
-        ),
-        "selection_rule": urgency_selection["selection_rule"],
-    }
-    urgency_policy = {
-        "policy_type": "conservative_repeated_cv_urgency_threshold_selection",
-        "selection_protocol": {
-            "dataset": PIMA_HOLDOUT_INFO["dataset"],
-            "source_block": "PIMA_HOLDOUT_CASES",
-            "requested_runtime_path": risk_model,
-            "cv_protocol": urgency_selection["cv_protocol"],
-            "candidate_space": urgency_selection["candidate_space"],
-            "note": "Urgency thresholds are selected from a conservative neighbourhood around the default thresholds using repeated stratified out-of-sample comparison on the Pima holdout. Learned thresholds are adopted only if they preserve the default binary escalation metrics while improving average selected expected utility.",
-        },
-        "default_thresholds": [float(v) for v in URGENCY_THRESHOLDS],
-        "selected_thresholds": [float(v) for v in urgency_selected_thresholds],
-        "selection_result": urgency_selection,
-        "adoption_decision": urgency_adoption,
-        "full_holdout_metrics": {
-            "default_thresholds": {k: v for k, v in urgency_default_summary.items() if k != "score_label_pairs"},
-            "selected_thresholds": {k: v for k, v in urgency_selected_summary.items() if k != "score_label_pairs"},
-        },
-        "objective_note": "Selection is baseline-aware rather than accuracy-only: the selected thresholds must match or exceed the default thresholds on repeated-CV mean accuracy, balanced_accuracy, and specificity, and only then are allowed to win via higher repeated-CV mean selected expected utility.",
-    }
+    if learn_urgency:
+        urgency_default_summary = _coordinator_escalation_summary(
+            PIMA_HOLDOUT_CASES,
+            bn,
+            URGENCY_THRESHOLDS,
+            fn_cost=urgency_fn_cost,
+            fp_cost=urgency_fp_cost,
+        )
+        urgency_selection = calibrate_urgency_thresholds(
+            urgency_default_summary["score_label_pairs"],
+            baseline_thresholds=URGENCY_THRESHOLDS,
+            fn_cost=urgency_fn_cost,
+            fp_cost=urgency_fp_cost,
+        )
+        urgency_selected_thresholds = [float(v) for v in urgency_selection["selected_thresholds"]]
+        urgency_selected_summary = _coordinator_escalation_summary(
+            PIMA_HOLDOUT_CASES,
+            bn,
+            urgency_selected_thresholds,
+            fn_cost=urgency_fn_cost,
+            fp_cost=urgency_fp_cost,
+        )
+        urgency_adoption = {
+            "adopted_learned_thresholds": bool(urgency_selection.get("adopted_learned_thresholds")),
+            "reason": (
+                "selected_candidate_improves_repeated_cv_expected_utility_without_losing_default_binary_metrics"
+                if urgency_selection.get("adopted_learned_thresholds")
+                else "default_thresholds_remained_best_under_repeated_cv_selection_rule"
+            ),
+            "selection_rule": urgency_selection["selection_rule"],
+        }
+        urgency_policy = {
+            "policy_type": "conservative_repeated_cv_urgency_threshold_selection",
+            "selection_protocol": {
+                "dataset": PIMA_HOLDOUT_INFO["dataset"],
+                "source_block": "PIMA_HOLDOUT_CASES",
+                "requested_runtime_path": risk_model,
+                "cv_protocol": urgency_selection["cv_protocol"],
+                "candidate_space": urgency_selection["candidate_space"],
+                "note": "Urgency thresholds are selected from a conservative neighbourhood around the default thresholds using repeated stratified out-of-sample comparison on the Pima holdout. Learned thresholds are adopted only if they preserve the default binary escalation metrics while improving average selected expected utility.",
+            },
+            "default_thresholds": [float(v) for v in URGENCY_THRESHOLDS],
+            "selected_thresholds": [float(v) for v in urgency_selected_thresholds],
+            "selection_result": urgency_selection,
+            "adoption_decision": urgency_adoption,
+            "full_holdout_metrics": {
+                "default_thresholds": {k: v for k, v in urgency_default_summary.items() if k != "score_label_pairs"},
+                "selected_thresholds": {k: v for k, v in urgency_selected_summary.items() if k != "score_label_pairs"},
+            },
+            "objective_note": "Selection is baseline-aware rather than accuracy-only: the selected thresholds must match or exceed the default thresholds on repeated-CV mean accuracy, balanced_accuracy, and specificity, and only then are allowed to win via higher repeated-CV mean selected expected utility.",
+        }
+    else:
+        urgency_selected_thresholds = [float(v) for v in URGENCY_THRESHOLDS]
+        urgency_selected_summary = _coordinator_escalation_summary(
+            PIMA_HOLDOUT_CASES,
+            bn,
+            urgency_selected_thresholds,
+            fn_cost=urgency_fn_cost,
+            fp_cost=urgency_fp_cost,
+        )
+        urgency_adoption = {
+            "adopted_learned_thresholds": False,
+            "reason": "fixed_optimal_thresholds_applied",
+            "selection_rule": "use_fixed_prelearned_optimal_thresholds",
+        }
+        urgency_policy = {
+            "policy_type": "fixed_optimal_urgency_threshold_selection",
+            "selection_protocol": {
+                "dataset": PIMA_HOLDOUT_INFO["dataset"],
+                "source_block": "PIMA_HOLDOUT_CASES",
+                "requested_runtime_path": risk_model,
+                "cv_protocol": None,
+                "candidate_space": None,
+                "note": "Urgency thresholds are fixed to pre-learned optimal values.",
+            },
+            "default_thresholds": [float(v) for v in URGENCY_THRESHOLDS],
+            "selected_thresholds": [float(v) for v in urgency_selected_thresholds],
+            "selection_result": None,
+            "adoption_decision": urgency_adoption,
+            "full_holdout_metrics": {
+                "default_thresholds": {k: v for k, v in urgency_selected_summary.items() if k != "score_label_pairs"},
+                "selected_thresholds": {k: v for k, v in urgency_selected_summary.items() if k != "score_label_pairs"},
+            },
+            "objective_note": "Using pre-identified optimal thresholds without dynamic active learning.",
+        }
 
     if verbose:
         print(f"  Dataset: {PRIMARY_EVAL_INFO['dataset']}")
@@ -397,28 +433,42 @@ def run_full_pipeline(
             print("  Warning: explicit risk-model selection bypasses the default auto abstention/route-selection safety policy.")
         print(f"  Model variant used: {metrics['model_variant']}")
         print(f"  Thresholds: {metrics['validation_selected_thresholds']}")
-        print(
-            "  Urgency thresholds: "
-            f"default={urgency_policy['default_thresholds']} -> active={urgency_policy['selected_thresholds']}"
-        )
-        print(
-            "  Urgency adoption: "
-            f"{'LEARNED' if urgency_policy['adoption_decision']['adopted_learned_thresholds'] else 'DEFAULT FALLBACK'}"
-        )
-        print(
-            "  Urgency repeated-CV mean: "
-            f"default Acc={urgency_policy['selection_result']['baseline_record']['cv_mean_metrics']['accuracy']:.1%}, "
-            f"active Acc={urgency_policy['selection_result']['selected_record']['cv_mean_metrics']['accuracy']:.1%}, "
-            f"default EU={urgency_policy['selection_result']['baseline_record']['cv_mean_metrics']['avg_selected_eu']:.2f}, "
-            f"active EU={urgency_policy['selection_result']['selected_record']['cv_mean_metrics']['avg_selected_eu']:.2f}"
-        )
-        print(
-            "  Urgency holdout summary: "
-            f"default Acc={urgency_policy['full_holdout_metrics']['default_thresholds']['accuracy']:.1%}, "
-            f"active Acc={urgency_policy['full_holdout_metrics']['selected_thresholds']['accuracy']:.1%}, "
-            f"default EU={urgency_policy['full_holdout_metrics']['default_thresholds']['avg_selected_eu']:.2f}, "
-            f"active EU={urgency_policy['full_holdout_metrics']['selected_thresholds']['avg_selected_eu']:.2f}"
-        )
+        if learn_urgency:
+            print(
+                "  Urgency thresholds: "
+                f"default={urgency_policy['default_thresholds']} -> active={urgency_policy['selected_thresholds']}"
+            )
+            print(
+                "  Urgency adoption: "
+                f"{'LEARNED' if urgency_policy['adoption_decision']['adopted_learned_thresholds'] else 'DEFAULT FALLBACK'}"
+            )
+            print(
+                "  Urgency repeated-CV mean: "
+                f"default Acc={urgency_policy['selection_result']['baseline_record']['cv_mean_metrics']['accuracy']:.1%}, "
+                f"active Acc={urgency_policy['selection_result']['selected_record']['cv_mean_metrics']['accuracy']:.1%}, "
+                f"default EU={urgency_policy['selection_result']['baseline_record']['cv_mean_metrics']['avg_selected_eu']:.2f}, "
+                f"active EU={urgency_policy['selection_result']['selected_record']['cv_mean_metrics']['avg_selected_eu']:.2f}"
+            )
+            print(
+                "  Urgency holdout summary: "
+                f"default Acc={urgency_policy['full_holdout_metrics']['default_thresholds']['accuracy']:.1%}, "
+                f"active Acc={urgency_policy['full_holdout_metrics']['selected_thresholds']['accuracy']:.1%}, "
+                f"default EU={urgency_policy['full_holdout_metrics']['default_thresholds']['avg_selected_eu']:.2f}, "
+                f"active EU={urgency_policy['full_holdout_metrics']['selected_thresholds']['avg_selected_eu']:.2f}"
+            )
+        else:
+            print(
+                "  Urgency thresholds: "
+                f"fixed_optimal={urgency_policy['selected_thresholds']}"
+            )
+            print(
+                "  Urgency adoption: FIXED OPTIMAL"
+            )
+            print(
+                "  Urgency holdout summary: "
+                f"Acc={urgency_policy['full_holdout_metrics']['selected_thresholds']['accuracy']:.1%}, "
+                f"EU={urgency_policy['full_holdout_metrics']['selected_thresholds']['avg_selected_eu']:.2f}"
+            )
         if metrics.get("metric_interpretation", {}).get("prevalence_sensitive_metrics_caveat"):
             print(f"  Metric caveat: {metrics['metric_interpretation']['prevalence_sensitive_metrics_caveat']}")
         cm = metrics["confusion_matrix"]

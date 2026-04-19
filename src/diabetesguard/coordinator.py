@@ -5,7 +5,7 @@ from sklearn.model_selection import RepeatedStratifiedKFold
 
 DECISIONS = ["DoNothing", "MonitorHome", "SeeGP", "SeeDoctor"]
 URGENCY_LABELS = ["Low", "Moderate", "High", "Critical"]
-URGENCY_THRESHOLDS = [0.20, 0.40, 0.65]
+URGENCY_THRESHOLDS = [0.20, 0.40, 0.55]
 ESCALATION_DECISIONS = {"SeeGP", "SeeDoctor"}
 
 UTILITY_TABLE = {
